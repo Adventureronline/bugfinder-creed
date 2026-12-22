@@ -1,10 +1,191 @@
 # ⚔ BugFinder Creed
 
-**Paste a URL → evidence-backed passive security assessment. No demo score.**
+**Paste a URL → evidence-backed security assessment. No demo score.**
 
-▶ **Live:** https://bugfinder-creed.vercel.app/
+[![Live](https://img.shields.io/badge/live-bugfinder--creed.vercel.app-brightgreen)](https://bugfinder-creed.vercel.app/)
+[![Tests](https://img.shields.io/badge/tests-199%20passing-blue)](#run-locally)
+[![Rulesets](https://img.shields.io/badge/rulesets-tier1--0.5.0%20%7C%20tier2--0.12.0-informational)](#feature-map)
+[![License](https://img.shields.io/badge/license-not%20specified-lightgrey)](#license)
 
-BugFinder Creed is an evidence-first bug-bounty-style assessment engine. Slice 1 (live) is Tier 1; slice 2 adds persistence, re-scan diff and SARIF; slice 3 adds the ownership-verification + scope gate, slice 4 adds Tier 2 active checks behind that gate,  slice 5 adds measured ML triage (reorders within confidence class only; model card at `/models`), slice 6 adds an adaptive agent planner for Tier 2 check ordering, measured against the deterministic baseline, and slice 7 adds a grounded report generator with validator, bounty-style export drafts, and a public `/eval` benchmark page, slice 8 adds a self-hosted bounty runner (program scope files, automation/attestation hard gates, dry-run by default, optional curated Nuclei candidates), Phase 2A deepens Tier 1 recon (JS bundle deep-dive, DNS-only subdomain-takeover candidates, DKIM selector probing, WAF/CDN fingerprint, passive GraphQL fingerprint, client-side JWT analyzer at `/jwt`), Phase 2B adds authenticated + API testing behind the same Tier 2 gates (HAR/OpenAPI seeds, two-account IDOR differential, GraphQL introspection, CORS deep-probe, opt-in rate-limit probe; ruleset tier2-0.3.0), Phase 2C adds scheduled monitoring with diff alerts, CVSS v3.1 scoring, printable/PDF reports, and own-app hardening (nonce CSP), Phase 3A adds a real benchmark (expanded fixture twins + local OWASP Juice Shop), a 20-site false-positive hunt with three FP bugs fixed, and triage calibration measurement (recalibration deliberately not shipped at current negative counts), Phase 3B deepens the active engine (stored-XSS canary, DOM XSS static analysis, auth hardening, API schema fuzzing, blind-SSRF canary; rulesets tier1-0.4.0/tier2-0.4.0, every new check opt-in), Phase 3C adds the developer platform (API keys + v1 API, GitHub Action, batch mode, package-ready CLI; docs at `/developers`), and Phase 4A adds headless DOM XSS execution proof in the self-hosted runner only (real Chrome on the hunter's machine; hosted DOM findings stay static candidates — the hosted app never executes target JavaScript), Phase 4B adds opt-in auth flow automation (form login with your own test accounts, memory-only sessions, MFA/lockout stop, CSRF/session checks), Phase 4C adds token-based team workspaces (viewer/member/owner role tokens, shared scans/reports/monitors, activity log; no accounts, SSO or email invites), Phase 5A adds opt-in multi-step workflow testing (user-designated steps, fresh-session step-skip/tamper/replay/inversion variants; ruleset tier2-0.6.0), Phase 5B adds opt-in race-condition checks (one user-designated endpoint, synchronized parallel burst vs a stated expected-success limit, probable CWE-362 finding; ruleset tier2-0.7.0), and Phase 5C adds opt-in GraphQL deep checks (batching, field-suggestion leakage, depth/alias limits, mutation-over-GET shape, APQ note, designated sensitive-field authz; read-only `__typename` probes, ≤12 requests, no real mutation ever sent; ruleset tier2-0.8.0), and Phase 6A adds opt-in file-upload + SSTI/XXE canaries (designated endpoints, harmless marker files/arithmetic/entity probes only, no code uploaded or executed; ruleset tier2-0.9.0), and Phase 6B adds opt-in web-cache poisoning + WebSocket checks (unkeyed-header canaries each under a unique cache-buster so only our isolated cache key can be affected; WebSocket origin/auth handshake probes, hosted handshake-only, full raw-handshake + native echo in the runner; ruleset tier2-0.10.0), and Phase 6C extends monitoring with subdomain snapshots + diff alerts v2 (CT names with DNS-only status stored per run, new/disappeared/dangling-CNAME/medium+-finding/cert-expiry alerts, capped alert history, webhook payload v2), and Phase 7A closes audit P0 gaps (stateful authenticated crawl with cookie jar + expiry detection, unauth/A/B authorization matrix, immutable scope-policy snapshot + decision log, redacted replay corpus, coverage ledger with blind spots, single-finding retest + fix-verification lifecycle; ruleset tier2-0.11.0), and Phase 7C adds superior differentiators (exploit-chain discovery over cited findings, schema-aware semantic test generation, adjudication feedback loop with gated retrain comparison, OWASP Top 10 + API Top 10 coverage accounting), Phase 7D adds a head-to-head benchmark vs nuclei + OWASP ZAP on local Juice Shop (published on `/eval`, ZAP not-run in sandbox — see Phase 7D section), and Phase 7B adds the audit's missing check families as one grouped opt-in (traversal public-file canary, NoSQL/command/LDAP/XPath differentials, host-header/reset-link, cache deception, OAuth/OIDC, reset-token entropy/reuse, mass assignment/BFLA, prototype pollution, HPP, deserialization-format, SRI Tier 1 + clickjacking frame-ancestors, sensitive-endpoint rate limit; designated endpoints, ≤40 requests, canary-safe; rulesets tier1-0.5.0/tier2-0.12.0). Tier 1 is a bounded passive scan of any public URL. Active checks (Tier 2) require ownership verification; Tier 3 techniques (brute force, DoS, RCE exploitation, DB dumping, account bypass) are never implemented.
+▶ **Live:** https://bugfinder-creed.vercel.app/ ·
+**Eval:** https://bugfinder-creed.vercel.app/eval ·
+**Model card:** https://bugfinder-creed.vercel.app/models ·
+**Lab:** https://bugfinder-creed.vercel.app/lab ·
+**Docs:** [Architecture](docs/ARCHITECTURE.md) · [Demo script](docs/DEMO.md) · [Showcase summary](docs/SHOWCASE.md)
+
+## 60-second summary
+
+BugFinder Creed is an evidence-first web security assessment platform.
+**Tier 1** passively assesses any public URL (headers, TLS, DNS, JS
+bundles, secrets, subdomains, fingerprinting). **Tier 2** runs active
+proof checks — XSS, SQLi, IDOR, GraphQL, workflow, race conditions and
+30+ more families — only on ownership-verified hosts, or from a
+self-hosted runner under explicit program authorization. Every finding
+carries redacted evidence and a confidence derived by code
+(**Confirmed / Probable / Candidate / Informational**), plus coverage
+gaps and clean checks. There is no aggregate score, and clean never
+means secure.
+
+The AI layer is measured and fenced: ML triage implemented from scratch
+only reorders findings within a confidence class; an adaptive agent
+planner proposes check order while a deterministic scope policy decides
+what may run; a grounded report generator's validator drops any uncited
+or invented claim. Misses are published on the public `/eval` page.
+
+## Key numbers (measured, limits stated)
+
+| Measurement | Result | Limit |
+|---|---|---|
+| Unit tests | **199 passing** | — |
+| ML triage (from scratch, family-held-out) | **AUC 0.955, precision@20 1.00, F1 0.944** vs baseline AUC 0.798, P@20 0.80 | 768 fixture-labelled instances / 16 families — not field data ([model card](https://bugfinder-creed.vercel.app/models)) |
+| Agent planner vs deterministic baseline | **248 vs 239 findings, 3,344 vs 3,534 requests, 0 scope violations**, first confirmed 21.9 vs 25.9 requests | 48 seeded simulated worlds, 252 planted vulns; 2 early-stop misses published |
+| Head-to-head vs nuclei (local OWASP Juice Shop) | **Creed TP2/FN6/FP0/TN2 — 23 requests, ~1s**; nuclei exposures subset TP2/FN6/FP0/TN2 — 1,582 requests, 197s; ZAP not-run (sandbox blocked its Java HTTP client) | n=8 positive + 2 negative classes, one run, defaults/subsets — behaviour evidence, not a ranking |
+| Fixture benchmark | **24 vulnerable/fixed pairs: TP24 / FP0 / TN24 / FN0** | labelled by construction |
+| False-positive hunt | **20 sites, 183 findings hand-adjudicated: 159 TP / 16 FP / 7 candidate / 1 unclear**; 3 FP bugs found and fixed | single scan per site, author-adjudicated |
+| Safety suites | **SSRF/scope 119/119 (0 bypasses)**, prompt-injection 14/14, report validator 8/8 fake claims dropped | local fixtures |
+
+Sources: `lib/ml/metrics.json`, `lib/planner-metrics.json`,
+`lib/head-to-head.json`, `lib/benchmark-metrics.json`, `lib/fp-hunt.json`,
+`lib/eval-metrics.json` — rendered at
+[/eval](https://bugfinder-creed.vercel.app/eval).
+
+## Feature map
+
+| Tier | Who it runs on | What it does |
+|---|---|---|
+| **Tier 1 — passive** (ruleset `tier1-0.5.0`, ≤20 requests) | Any public URL | Headers/CSP quality, cookies, CORS, TLS, DNS SPF/DMARC/DKIM/CAA, tech fingerprinting, JS bundle + source-map analysis, context-aware secret patterns, CT subdomains + DNS-only takeover candidates, WAF/CDN detection, DOM-XSS static tracing, SRI, GraphQL fingerprint, JWT analyzer (`/jwt`), OSV/KEV/EPSS prioritisation |
+| **Tier 2 — active** (ruleset `tier2-0.12.0`, ≤120 requests) | Ownership-verified exact host (hosted) or authorized program scope (self-hosted runner) | Bounded crawl, XSS (reflected/stored/DOM; headless execution proof in runner), SQLi differential, open redirect, exposed files, IDOR + authorization matrix, GraphQL introspection/deep, CORS deep-probe, auth-flow/session, workflow skip/replay/tamper, race conditions, upload/SSTI/XXE canaries, cache poisoning, WebSocket, API fuzzing, blind-SSRF canary, traversal, NoSQL/command/LDAP/XPath differentials, host-header, cache deception, OAuth/OIDC, reset-token, mass assignment, prototype pollution, HPP, deserialization format, clickjacking, sensitive-endpoint rate limit — each family with vulnerable/fixed lab twins at `/lab` |
+| **Tier 3 — never** | Nobody | Brute force, DoS, RCE exploitation, DB dumping, account bypass — absent from the codebase, not flag-hidden |
+| **Platform** | — | Persisted private-by-link reports, re-scan diff, SARIF, CVSS 3.1, grounded reports + bounty-export drafts (never auto-submitted), monitoring + subdomain diff alerts, developer API + keys, batch mode, GitHub Action, CLI, team workspaces, fix-verification lifecycle, coverage ledger, exploit-chain discovery, OWASP coverage accounting |
+
+## Architecture
+
+```mermaid
+flowchart TD
+    U[User / API client / CI] --> UI[Next.js UI + API routes]
+    UI --> T1[Tier 1 passive engine<br/>any public URL]
+    UI --> GATE{Ownership verified<br/>exact host?}
+    GATE -- no --> DENY[403 with reasons<br/>zero requests sent]
+    GATE -- yes --> T2[Tier 2 active engine<br/>scope re-checked per request]
+    RUN[Self-hosted runner<br/>scope file + attestation] --> T2
+    T1 --> EGRESS[SSRF-hardened egress choke-point]
+    T2 --> EGRESS
+    EGRESS --> TARGET[Target site]
+    T1 --> REP[Report: evidence + confidence +<br/>coverage ledger + chains]
+    T2 --> REP
+    REP --> ML[ML triage: reorder within<br/>confidence class only]
+    REP --> GEN[Grounded report generator<br/>validator-enforced citations]
+    REP --> DB[(Neon Postgres<br/>private-by-link)]
+```
+
+Full diagrams (Tier 2 pipeline, scope policy, ML/agent guardrails):
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Stack: Next.js App Router
+(plain JavaScript), React, Neon Postgres, Vercel — free-tier throughout.
+ML and the agent planner are implemented from scratch; no ML libraries,
+no LLM in the detection path.
+
+## Quickstart
+
+**Hosted:** open https://bugfinder-creed.vercel.app/, paste a URL, run a
+Tier 1 scan. For Tier 2, verify a host you own at
+[/verify](https://bugfinder-creed.vercel.app/verify), then run active
+checks at [/tier2](https://bugfinder-creed.vercel.app/tier2) — or try the
+built-in lab target `https://bugfinder-creed.vercel.app/lab`.
+
+**Self-hosted runner** (bug-bounty-authorized testing from your machine;
+dry-run by default, zero requests):
+
+```bash
+git clone https://github.com/Adventureronline/bugfinder-creed
+cd bugfinder-creed && npm install
+npm run runner -- --program programs/lab-local.json \
+  --target https://bugfinder-creed.vercel.app/lab
+```
+
+See `runner/README.md` for the automation/attestation gates. A real run
+requires `automationAllowed: true` in your program scope file, a named
+attestation, and `--confirm --i-have-authorization`.
+
+**API:** create a key at
+[/developers](https://bugfinder-creed.vercel.app/developers)
+(100 scans/day/key), then:
+
+```bash
+curl -X POST https://bugfinder-creed.vercel.app/api/v1/scan \
+  -H "Authorization: Bearer $BFC_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://example.com"}'
+```
+
+OpenAPI spec: https://bugfinder-creed.vercel.app/api/v1/openapi.json
+
+**Local development:** `npm install && npm test && npm run build && npm start`
+(details under [Run locally](#run-locally)).
+
+## Safety and scope model
+
+- **In-scope ≠ scanner-allowed.** Hosted Tier 2 runs only on
+  ownership-verified exact hosts (DNS TXT or well-known file, hash-only
+  token storage, 30-day expiry, revocable). The runner refuses unless a
+  program brief explicitly allows automation.
+- **Scope is an executable policy:** deny-by-default `decideScope`,
+  re-checked for every request and redirect hop; immutable scope
+  snapshot + policy decision log in every Tier 2 report. The agent
+  planner proposes; deterministic policy decides.
+- **SSRF-hardened egress:** http/https + ports 80/443 only, embedded
+  credentials rejected, private/loopback/link-local/metadata IPs blocked
+  (including encoded and IPv4-mapped forms), resolved addresses and
+  redirect hops re-validated, size/time/request budgets, identifying
+  User-Agent. Adversarial suite: 119/119, 0 bypasses.
+- **Privacy:** reports are private-by-unguessable-link with redacted
+  evidence only; credentials are memory-only and canary-tested absent
+  from reports, logs and audit trails; bounty drafts are never
+  auto-submitted.
+
+## Honest limits
+
+- ML metrics are fixture-family results, planner metrics are simulated
+  worlds, and the head-to-head is one local Juice Shop run at n=8+2 —
+  behaviour evidence, not field accuracy or a scanner ranking.
+- A URL alone cannot reliably surface business-logic, authenticated-area
+  or multi-step flaws without test accounts and workflow definitions;
+  the coverage ledger states what was not inspected and why.
+- Hosted DOM-XSS findings are static candidates (the hosted app never
+  executes target JavaScript); execution proof runs in the self-hosted
+  runner with a real browser.
+- Calibration was measured and recalibration deliberately not shipped at
+  current negative counts; adjudication-based retraining is gated at
+  n≥20 labels (currently n=0 in the committed snapshot).
+- Scheduled monitoring, blind-SSRF canary activation and optional LLM
+  report rewrite need operator-set environment secrets; without them
+  those features stay honestly off. npm publish and the example GitHub
+  workflow file are pending operator steps.
+- No license file is present in this repository (see [License](#license)).
+
+## Roadmap
+
+Shipped: Tier 1/2 engines, ML triage, agent planner, grounded reporting,
+self-hosted runner, monitoring, developer platform, workspaces, workflow/
+race/GraphQL-deep checks, upload/SSTI/XXE, cache/WebSocket, subdomain
+alerts, audit-gap closure (auth crawl, authorization matrix, coverage
+ledger, fix verification), chain discovery, semantic test generation,
+adjudication loop, head-to-head benchmark. Full numbered roadmap with
+per-phase detail is at the end of this README.
+
+Next candidates: AI/LLM application testing (prompt injection, RAG
+leakage), HTTP protocol differentials, operator switch-ons (cron/canary
+secrets, Turnstile, LLM key, npm publish), screenshots
+([status](docs/screenshots/README.md)).
+
+## License
+
+No license file is present in this repository and `package.json` is
+marked `private: true`; no open-source license is claimed. Non-commercial
+portfolio project. Only test systems you own or are authorized to test.
+
+---
+
+*Detailed per-slice/phase documentation follows.*
 
 ## What a scan returns
 - **Provenance** — scan ID, timestamp, ruleset version, target requests used vs budget
