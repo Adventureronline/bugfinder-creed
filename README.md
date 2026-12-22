@@ -2,6 +2,8 @@
 
 **Paste a URL → evidence-backed passive security assessment. No demo score.**
 
+▶ **Live:** https://bugfinder-creed.vercel.app/
+
 BugFinder Creed is an evidence-first bug-bounty-style assessment engine. Slice 1 (live) is Tier 1: a bounded passive scan of any public URL. Active checks (Tier 2) will require ownership verification; Tier 3 techniques (brute force, DoS, RCE exploitation, DB dumping, account bypass) are never implemented.
 
 ## What a scan returns
