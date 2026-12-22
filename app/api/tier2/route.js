@@ -77,10 +77,26 @@ export async function POST(req) {
     apiFuzz: body.checks?.apiFuzz === true,
     massAssignmentPost: body.checks?.massAssignmentPost === true,
     blindSsrf: body.checks?.blindSsrf === true,
+    authFlow: body.checks?.authFlow === true, // Phase 4B opt-in
   };
   const idorObjects = (Array.isArray(body.idorObjects) ? body.idorObjects : []).slice(0, 10)
     .map((pair) => ({ aUrl: String(pair?.aUrl || "").slice(0, 2048), bUrl: String(pair?.bUrl || "").slice(0, 2048) }));
   const pathOpt = (v) => typeof v === "string" && v ? v.slice(0, 2048) : undefined;
+  // Phase 4B auth flow: test-account credentials are per-request,
+  // memory-only — validated for shape/length here, passed to the
+  // engine, and never logged, audited, persisted or echoed. Reports
+  // carry account labels (A/B) and cookie names only.
+  const credOpt = (v) => (v && typeof v === "object" &&
+    typeof v.username === "string" && typeof v.password === "string" &&
+    v.username && v.password && v.username.length <= 256 && v.password.length <= 1024)
+    ? { username: v.username, password: v.password } : undefined;
+  const authFlow = checks.authFlow && body.authFlow && typeof body.authFlow === "object" ? {
+    loginUrl: pathOpt(body.authFlow.loginUrl),
+    protectedUrl: pathOpt(body.authFlow.protectedUrl) || pathOpt(body.protectedUrl),
+    transferUrl: pathOpt(body.authFlow.transferUrl),
+    accounts: { a: credOpt(body.authFlow.accounts?.a),
+      b: credOpt(body.authFlow.accounts?.b) },
+  } : undefined;
   const storedXss = body.storedXss && typeof body.storedXss === "object" ? {
     submitUrl: pathOpt(body.storedXss.submitUrl),
     listingUrl: pathOpt(body.storedXss.listingUrl),
@@ -122,6 +138,7 @@ export async function POST(req) {
       // logged/audited/persisted/echoed (report carries length only).
       resetTokenSample: typeof body.resetTokenSample === "string"
         ? body.resetTokenSample.slice(0, 512) : undefined,
+      authFlow,
     });
     const saved = await saveTier2Scan(report);
     return apiJson({

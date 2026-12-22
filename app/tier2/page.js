@@ -50,6 +50,16 @@ export default function Tier2() {
   const [massAssignPost, setMassAssignPost] = useState(false);
   const [massAssignPath, setMassAssignPath] = useState("");
   const [checkBlindSsrf, setCheckBlindSsrf] = useState(false);
+  // Phase 4B auth flow state. Credentials are per-request, memory-only:
+  // sent once for the run, never stored server-side, and cleared from
+  // this page as soon as the run finishes.
+  const [checkAuthFlow, setCheckAuthFlow] = useState(false);
+  const [loginPath, setLoginPath] = useState("");
+  const [transferPath, setTransferPath] = useState("");
+  const [testUserA, setTestUserA] = useState("");
+  const [testPassA, setTestPassA] = useState("");
+  const [testUserB, setTestUserB] = useState("");
+  const [testPassB, setTestPassB] = useState("");
   const timer = useRef(null);
   useEffect(() => () => clearInterval(timer.current), []);
 
@@ -97,7 +107,16 @@ export default function Tier2() {
       checks: { idor: checkIdor, graphql: checkGraphql, corsDeep: checkCorsDeep, rateLimit: checkRateLimit,
         storedXss: checkStoredXss, storedXssPost, domXss: checkDomXss,
         authHardening: checkAuthHardening, logoutInvalidation: checkLogout,
-        apiFuzz: checkApiFuzz, massAssignmentPost: massAssignPost, blindSsrf: checkBlindSsrf },
+        apiFuzz: checkApiFuzz, massAssignmentPost: massAssignPost, blindSsrf: checkBlindSsrf,
+        authFlow: checkAuthFlow },
+      ...(checkAuthFlow ? { authFlow: {
+        ...(loginPath.trim() ? { loginUrl: abs(loginPath) } : {}),
+        ...(protectedPath.trim() ? { protectedUrl: abs(protectedPath) } : {}),
+        ...(transferPath.trim() ? { transferUrl: abs(transferPath) } : {}),
+        accounts: {
+          ...(testUserA && testPassA ? { a: { username: testUserA, password: testPassA } } : {}),
+          ...(testUserB && testPassB ? { b: { username: testUserB, password: testPassB } } : {}),
+        } } } : {}),
       ...(apiOperations.length ? { apiOperations } : {}),
       ...(checkStoredXss && storedSubmit.trim() ? { storedXss: {
         submitUrl: abs(storedSubmit), param: storedParam.trim() || "comment",
@@ -122,7 +141,11 @@ export default function Tier2() {
       setReport(data);
     } catch (e2) {
       setErr(e2.name === "TimeoutError" ? "Tier 2 timed out — the target may be very slow. Try again later." : e2.message);
-    } finally { setBusy(false); clearInterval(timer.current); }
+    } finally {
+      setBusy(false); clearInterval(timer.current);
+      // Credentials never linger on the page after a run.
+      setTestUserA(""); setTestPassA(""); setTestUserB(""); setTestPassB("");
+    }
   }
   return (<div>
     <p className="badge conf-confirmed">Tier 2 · active · verified hosts only</p>
@@ -223,6 +246,34 @@ export default function Tier2() {
       </div>}
       <p className="small"><label><input type="checkbox" checked={checkBlindSsrf} onChange={(e) => setCheckBlindSsrf(e.target.checked)} />{" "}
         <strong>Blind SSRF canary</strong> — inject our signed canary URL into URL-like params (≤3); a recorded hit confirms server-side fetching</label></p>
+      <hr />
+      <p className="muted small"><strong>Phase 4B auth flow</strong> — form login with your own test accounts. Credentials are <strong>per-request and memory-only</strong>: never stored, logged or reported (account labels + cookie names only), and cleared from this page after the run. One login attempt per account (cap 3 total, never retried); MFA/CAPTCHA/lockout stop the flow for a manual step — never bypassed. Captured sessions feed IDOR/auth checks above. Prefer the self-hosted runner with <span className="mono">BFC_TEST_USER_A/BFC_TEST_PASS_A</span> env vars for real programs.</p>
+      <p className="small"><label><input type="checkbox" checked={checkAuthFlow} onChange={(e) => setCheckAuthFlow(e.target.checked)} />{" "}
+        <strong>Auth flow automation</strong> — login-form discovery + CSRF token extraction, session capture, fixation/timeout checks, state-changing-form CSRF inspection (forms inspected, never submitted)</label></p>
+      {checkAuthFlow && <div>
+        <div className="grid">
+          <label className="small">Login URL/path (blank = discover from crawl/target)
+            <input value={loginPath} onChange={(e) => setLoginPath(e.target.value)} style={fieldStyle} placeholder="/lab/login" /></label>
+          <label className="small">Protected URL/path after login (optional; shared with logout check)
+            <input value={protectedPath} onChange={(e) => setProtectedPath(e.target.value)} style={fieldStyle} placeholder="/lab/account" /></label>
+          <label className="small">State-changing form page for CSRF inspection (optional, e.g. transfer)
+            <input value={transferPath} onChange={(e) => setTransferPath(e.target.value)} style={fieldStyle} placeholder="/lab/transfer" /></label>
+        </div>
+        <div className="grid">
+          <label className="small">Test Account A username — never stored
+            <input value={testUserA} onChange={(e) => setTestUserA(e.target.value)} style={fieldStyle}
+              autoComplete="off" spellCheck={false} placeholder="alice (lab)" /></label>
+          <label className="small">Test Account A password — never stored
+            <input type="password" value={testPassA} onChange={(e) => setTestPassA(e.target.value)} style={fieldStyle}
+              autoComplete="off" spellCheck={false} placeholder="lab password (see /lab)" /></label>
+          <label className="small">Test Account B username (optional, for IDOR) — never stored
+            <input value={testUserB} onChange={(e) => setTestUserB(e.target.value)} style={fieldStyle}
+              autoComplete="off" spellCheck={false} placeholder="bob (lab)" /></label>
+          <label className="small">Test Account B password — never stored
+            <input type="password" value={testPassB} onChange={(e) => setTestPassB(e.target.value)} style={fieldStyle}
+              autoComplete="off" spellCheck={false} placeholder="lab password (see /lab)" /></label>
+        </div>
+      </div>}
     </details>
     {busy && <div className="progress" role="status"><strong>Actively checking {url}</strong>
       <div className="muted small">Crawling, then canary/differential/redirect/exposed-file probes with ≥200ms spacing. Budget ≤120 requests / ≤90s — this bar is elapsed time, not a made-up percentage.</div>
@@ -230,7 +281,7 @@ export default function Tier2() {
     {err && <div className="err" role="alert">{err}
       {reasons.length > 0 && <ul>{reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
       {reasons.length > 0 && <p>Verify ownership at <a href="/verify">/verify</a>, then retry.</p>}</div>}
-    <p className="muted small">Try it on our own verified host: <span className="mono">https://bugfinder-creed.vercel.app/lab</span> — the <a href="/lab">lab fixtures</a> are deliberately vulnerable fake pages with fixed twins, so confirmed findings there are expected and labelled. Rate limit 3 runs/hour/IP, 10-minute per-host cooldown. No JavaScript execution, no exploitation, no data extraction — ever. POSTs happen only behind separate opt-ins (GraphQL introspection query, stored-XSS form, mass-assignment probe).</p>
+    <p className="muted small">Try it on our own verified host: <span className="mono">https://bugfinder-creed.vercel.app/lab</span> — the <a href="/lab">lab fixtures</a> are deliberately vulnerable fake pages with fixed twins, so confirmed findings there are expected and labelled. Rate limit 3 runs/hour/IP, 10-minute per-host cooldown. No JavaScript execution, no exploitation, no data extraction — ever. POSTs happen only behind separate opt-ins (GraphQL introspection query, stored-XSS form, mass-assignment probe, auth-flow form login with your test accounts).</p>
     {report && <Tier2Report report={report} />}
   </div>);
 }

@@ -212,6 +212,46 @@ node runner/run.mjs --program programs/<program>.json \
   (vulnerable) vs `/lab/dom-exec-safe` (textContent), with the
   lab-local program file.
 
+### Phase 4B auth flow (`--auth-flow`, env-only credentials)
+
+Form login with your own test accounts. Credentials come **only from
+environment variables** — `BFC_TEST_USER_A` / `BFC_TEST_PASS_A` and
+optionally `BFC_TEST_USER_B` / `BFC_TEST_PASS_B` (rename with
+`--test-user-a-env NAME` etc.). There is deliberately no flag that
+accepts a username/password value, so secrets stay out of shell
+history and process lists. Values are memory-only: never written to
+report/bounty/audit outputs (account labels, paths, statuses and
+cookie names only).
+
+```bash
+export BFC_TEST_USER_A=... BFC_TEST_PASS_A=...
+export BFC_TEST_USER_B=... BFC_TEST_PASS_B=...   # optional, for IDOR
+node runner/run.mjs --program programs/<program>.json \
+  --target https://app.example.com/ --auth-flow \
+  --login-url https://app.example.com/login \
+  --protected-url https://app.example.com/account \
+  --transfer-url https://app.example.com/transfer \
+  --confirm --i-have-authorization
+```
+
+- Login-form discovery (password + username/email fields, hidden CSRF
+  token replayed), one urlencoded POST per account, memory-only
+  cookie jar, manual scope-checked redirects (POST never re-sent).
+  Captured sessions feed `--idor` and auth checks when no manual
+  `BFC_AUTH_A/B` headers were supplied.
+- **Caps**: at most 3 login attempts per run total, failed credentials
+  never retried; MFA/CAPTCHA stops the flow for a manual step (never
+  bypassed); lockout/rate-limit signals stop the whole flow.
+- Checks: login/state-changing-form CSRF tokens with SameSite
+  interplay (forms inspected, never submitted), session fixation,
+  session lifetime hints, post-login cookie flags. Concurrent-session
+  behaviour is not tested (needs a second login as the same account).
+- Dry-run shows which accounts are configured (env var names only) and
+  sends zero requests; missing Account A env vars refuse the run.
+- Practice on the lab twins (`/lab/login` vs `/lab/login-safe`,
+  `/lab/transfer` vs `/lab/transfer-safe`); fake lab accounts are
+  documented on the `/lab` page only.
+
 ### Optional curated Nuclei (`--nuclei`)
 
 Only if a `nuclei` binary is already on your PATH (never downloaded,

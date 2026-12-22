@@ -62,8 +62,8 @@ export function Tier2Report({ report }) {
       report.advanced.corsDeep || report.advanced.rateLimit || report.advanced.seeds?.supplied ||
       report.advanced.storedXss?.length || report.advanced.domXss?.length ||
       report.advanced.authHardening || report.advanced.apiFuzz?.length ||
-      report.advanced.blindSsrf?.length) ? (
-      <div className="card"><h3>Advanced checks (Phase 2B/3B)</h3>
+      report.advanced.blindSsrf?.length || report.advanced.authFlow) ? (
+      <div className="card"><h3>Advanced checks (Phase 2B/3B/4B)</h3>
         {report.advanced.seeds?.supplied ? <p className="muted small">Seeds: {report.advanced.seeds.supplied} supplied, {report.advanced.seeds.queued} queued, {report.advanced.seeds.dropped} dropped (never fetched).</p> : null}
         {(report.advanced.auth?.aHeaderNames?.length || report.advanced.auth?.bHeaderNames?.length) ?
           <p className="muted small">Test-account headers used (names only, values never stored): A [{report.advanced.auth.aHeaderNames.join(", ")}] · B [{report.advanced.auth.bHeaderNames.join(", ")}]</p> : null}
@@ -85,6 +85,25 @@ export function Tier2Report({ report }) {
         </p> : null}
         {report.advanced.apiFuzz?.length ? <ul className="small">{report.advanced.apiFuzz.map((d, i) => (
           <li key={i}>API fuzz {d.kind} <span className="mono">{d.path}</span>{d.param ? <> ?{d.param}=</> : null}: HTTP {d.status} → <strong>{d.verdict}</strong></li>))}</ul> : null}
+        {report.advanced.authFlow ? <div className="small">
+          <p className="muted">Auth flow (Phase 4B): login <span className="mono">{report.advanced.authFlow.loginPath}</span>
+            {report.advanced.authFlow.protectedPath ? <> · protected <span className="mono">{report.advanced.authFlow.protectedPath}</span></> : null}
+            {report.advanced.authFlow.transferPath ? <> · transfer <span className="mono">{report.advanced.authFlow.transferPath}</span></> : null}
+            {" "}· {report.advanced.authFlow.attempts}/{report.advanced.authFlow.maxAttempts} login attempt(s)
+            {report.advanced.authFlow.stoppedReason ? <> · stopped: {report.advanced.authFlow.stoppedReason}</> : null}
+            {" "}· credentials/cookie values never stored</p>
+          {report.advanced.authFlow.accounts?.length ? <ul>{report.advanced.authFlow.accounts.map((a) => (
+            <li key={a.label}>Account {a.label}: <strong>{a.status}</strong>
+              {a.sessionCookieNames?.length ? <> · session cookie(s): {a.sessionCookieNames.join(", ")}</> : null}
+              {a.authCaptured ? <> · session captured for later checks (memory-only)</> : null}
+              {a.manualStep ? <> · manual step: {a.manualStep}</> : null}
+              {a.steps?.length ? <span className="muted"> · steps: {a.steps.map((st) => `${st.method} ${st.path}→${st.status}`).join(", ")}</span> : null}
+            </li>))}</ul> : null}
+          {report.advanced.authFlow.csrf ? <p className="muted">CSRF: {report.advanced.authFlow.csrf.formsChecked} state-changing form(s) inspected (never submitted)
+            {report.advanced.authFlow.csrf.sameSite ? <> · session SameSite={report.advanced.authFlow.csrf.sameSite}</> : <> · session SameSite absent</>}
+            {report.advanced.authFlow.csrf.details?.length ? <> · {report.advanced.authFlow.csrf.details.map((d) => `${d.actionPath}: ${d.verdict}`).join(", ")}</> : null}</p> : null}
+          {report.advanced.authFlow.session?.concurrentSession ? <p className="muted">Concurrent sessions: {report.advanced.authFlow.session.concurrentSession}</p> : null}
+        </div> : null}
         {report.advanced.blindSsrf?.length ? <ul className="small">{report.advanced.blindSsrf.map((d, i) => (
           <li key={i}>Blind SSRF canary <span className="mono">{d.path}?{d.param}=</span>: target HTTP {d.targetStatus}, canary hit: <strong>{d.hit ? "YES" : "no"}</strong>{d.hitAt ? ` at ${d.hitAt}` : ""}</li>))}</ul> : null}
       </div>) : null}

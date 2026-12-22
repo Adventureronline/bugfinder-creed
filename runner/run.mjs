@@ -34,6 +34,7 @@ import { redactSecrets } from "../lib/redact.js";
 import { parseHar } from "../lib/har.js";
 import { parseOpenApi } from "../lib/openapi.js";
 import { parseAuthHeaders } from "../lib/auth-headers.js";
+import { credentialsFromEnv, AUTH_FLOW_CREDENTIAL_ENV } from "../lib/auth-flow.js";
 import { runDomExec } from "./dom-runner.mjs";
 import { sourcesFromReport, DOM_EXEC_HONESTY } from "../lib/dom-exec.js";
 
@@ -43,7 +44,8 @@ export function parseArgs(argv) {
   const args = { planner: undefined, nuclei: false, confirm: false, authorized: false,
     authAHeaders: [], authBHeaders: [], graphql: false, corsDeep: false, rateLimit: false,
     storedXss: false, storedXssPost: false, domXss: false, authHardening: false,
-    logoutInvalidation: false, apiFuzz: false, massAssignmentPost: false, blindSsrf: false, domExec: false };
+    logoutInvalidation: false, apiFuzz: false, massAssignmentPost: false, blindSsrf: false, domExec: false,
+    authFlow: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--program") args.program = argv[++i];
@@ -75,6 +77,13 @@ export function parseArgs(argv) {
     else if (a === "--api-fuzz") args.apiFuzz = true;
     else if (a === "--mass-assignment-url") { args.apiFuzz = true; args.massAssignmentUrl = argv[++i]; }
     else if (a === "--mass-assignment-post") { args.apiFuzz = true; args.massAssignmentPost = true; }
+    else if (a === "--auth-flow") args.authFlow = true;
+    else if (a === "--login-url") { args.authFlow = true; args.loginUrl = argv[++i]; }
+    else if (a === "--transfer-url") { args.authFlow = true; args.transferUrl = argv[++i]; }
+    else if (a === "--test-user-a-env") args.testUserAEnv = argv[++i];
+    else if (a === "--test-pass-a-env") args.testPassAEnv = argv[++i];
+    else if (a === "--test-user-b-env") args.testUserBEnv = argv[++i];
+    else if (a === "--test-pass-b-env") args.testPassBEnv = argv[++i];
     else if (a === "--blind-ssrf") args.blindSsrf = true;
     else if (a === "--canary-base") { args.blindSsrf = true; args.canaryBase = argv[++i]; }
     else if (a === "--nuclei") args.nuclei = true;
@@ -134,6 +143,18 @@ Options:
   --mass-assignment-url <url> --mass-assignment-post
                             One harmless-field (bfc_probe:true) POST to the
                             designated endpoint (separate opt-in)
+  --auth-flow --login-url <url> [--protected-url <url>] [--transfer-url <url>]
+                            Form-login automation with YOUR test accounts
+                            (Phase 4B, opt-in). Credentials ONLY from env
+                            BFC_TEST_USER_A/BFC_TEST_PASS_A (+ _B for the
+                            second account); --test-user-a-env NAME etc.
+                            reference alternative env var NAMES. There is
+                            deliberately no flag for a username/password
+                            value. <=3 login attempts total, one per
+                            account, never retried; MFA/CAPTCHA/lockout
+                            stop for a manual step. Captured sessions feed
+                            IDOR/auth checks; CSRF + session-fixation
+                            checks included. Values memory-only.
   --blind-ssrf --canary-base https://bugfinder-creed.vercel.app
                             Inject signed canary URLs into URL-like params;
                             tokens minted/polled via the canary deployment
@@ -221,8 +242,9 @@ export async function runRunner(opts = {}) {
   const wantIdor = Boolean(opts.idorAUrl || opts.idorBUrl);
   if (wantIdor && !(opts.idorAUrl && opts.idorBUrl))
     refusals.push("IDOR differential needs both --idor-a-url and --idor-b-url.");
-  if (wantIdor && (!authParsedA.names.length || !authParsedB.names.length))
-    refusals.push("IDOR differential needs both test accounts: set BFC_AUTH_A/BFC_AUTH_B (preferred) or --auth-a-header/--auth-b-header.");
+  if (wantIdor && (!authParsedA.names.length || !authParsedB.names.length) &&
+      !(opts.authFlow === true && flowCredentials.a && flowCredentials.b))
+    refusals.push("IDOR differential needs both test accounts: set BFC_AUTH_A/BFC_AUTH_B (preferred), --auth-a-header/--auth-b-header, or --auth-flow with BFC_TEST_*_A/_B credentials.");
   const checks = {
     idor: wantIdor, graphql: opts.graphql === true,
     corsDeep: opts.corsDeep === true, rateLimit: opts.rateLimit === true,
@@ -232,7 +254,31 @@ export async function runRunner(opts = {}) {
     apiFuzz: opts.apiFuzz === true,
     massAssignmentPost: opts.massAssignmentPost === true,
     blindSsrf: opts.blindSsrf === true, domExec: opts.domExec === true,
+    authFlow: opts.authFlow === true,
   };
+  // Phase 4B credentials: env only. Flags reference env var NAMES,
+  // never values, so secrets stay out of shell history/process lists.
+  const credentialEnvNames = {
+    a: { user: opts.testUserAEnv || AUTH_FLOW_CREDENTIAL_ENV.a.user,
+         pass: opts.testPassAEnv || AUTH_FLOW_CREDENTIAL_ENV.a.pass },
+    b: { user: opts.testUserBEnv || AUTH_FLOW_CREDENTIAL_ENV.b.user,
+         pass: opts.testPassBEnv || AUTH_FLOW_CREDENTIAL_ENV.b.pass },
+  };
+  const ENV_NAME_RE = /^[A-Z_][A-Z0-9_]*$/;
+  for (const spec of [credentialEnvNames.a, credentialEnvNames.b])
+    for (const name of [spec.user, spec.pass])
+      if (!ENV_NAME_RE.test(name))
+        refusals.push(`Credential env var name "${String(name).slice(0, 40)}" is invalid; flags reference env var NAMES (e.g. BFC_TEST_USER_A), never credential values.`);
+  const flowCredentials = credentialsFromEnv(env, credentialEnvNames);
+  if (checks.authFlow) {
+    if (!opts.loginUrl)
+      refusals.push("Auth flow needs --login-url <url> (the login page on the in-scope host).");
+    if (!flowCredentials.a)
+      refusals.push(`Auth flow needs Account A credentials in env ${credentialEnvNames.a.user}/${credentialEnvNames.a.pass} (values are never accepted as flags).`);
+    const bPartial = Boolean(env[credentialEnvNames.b.user]) !== Boolean(env[credentialEnvNames.b.pass]);
+    if (bPartial)
+      refusals.push(`Account B credentials are half-configured: set both ${credentialEnvNames.b.user} and ${credentialEnvNames.b.pass}, or neither.`);
+  }
   if (checks.logoutInvalidation && !opts.logoutUrl)
     refusals.push("Logout-invalidation check needs --logout-url <url> (explicit, yours).");
   if (checks.logoutInvalidation && !authParsedA.names.length)
@@ -304,6 +350,13 @@ export async function runRunner(opts = {}) {
     advanced: {
       seeds: seeds.length, seedNotes,
       authAHeaderNames: authParsedA.names, authBHeaderNames: authParsedB.names,
+      authFlow: checks.authFlow ? {
+        loginPath: (() => { try { return new URL(opts.loginUrl).pathname; } catch { return null; } })(),
+        transferPath: (() => { try { return opts.transferUrl ? new URL(opts.transferUrl).pathname : null; } catch { return null; } })(),
+        accountsConfigured: { a: Boolean(flowCredentials.a), b: Boolean(flowCredentials.b) },
+        credentialEnvNames,
+        credentialsStored: false,
+      } : null,
       checks,
     },
   } : null;
@@ -319,6 +372,9 @@ export async function runRunner(opts = {}) {
         Object.values(plan.advanced.checks).some(Boolean))
       log(`Advanced: seeds=${plan.advanced.seeds} checks=${Object.entries(plan.advanced.checks).filter(([, v]) => v).map(([k]) => k).join(",") || "none"} ` +
           `authA=[${plan.advanced.authAHeaderNames.join(",")}] authB=[${plan.advanced.authBHeaderNames.join(",")}] (values memory-only, never stored)` +
+          (plan.advanced.authFlow
+            ? ` authFlow(login=${plan.advanced.authFlow.loginPath} accounts A=${plan.advanced.authFlow.accountsConfigured.a} B=${plan.advanced.authFlow.accountsConfigured.b} via env ${credentialEnvNames.a.user}/${credentialEnvNames.a.pass}${plan.advanced.authFlow.accountsConfigured.b ? ` + ${credentialEnvNames.b.user}/${credentialEnvNames.b.pass}` : ""}; values never shown/stored)`
+            : "") +
           (seedNotes.length ? `; ${seedNotes.join("; ")}` : ""));
     log(`Identification: User-Agent "${plan.identification.userAgent}"` +
         (Object.keys(plan.identification.headers).length
@@ -387,6 +443,12 @@ export async function runRunner(opts = {}) {
     logoutUrl: opts.logoutUrl, protectedUrl: opts.protectedUrl,
     massAssignmentUrl: opts.massAssignmentUrl,
     resetTokenSample: env.BFC_RESET_TOKEN_SAMPLE || undefined,
+    authFlow: checks.authFlow ? {
+      loginUrl: opts.loginUrl,
+      protectedUrl: opts.protectedUrl,
+      transferUrl: opts.transferUrl,
+      accounts: flowCredentials,
+    } : undefined,
   });
 
   // --- optional curated Nuclei (candidates only) ---

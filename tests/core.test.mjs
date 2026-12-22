@@ -2762,3 +2762,423 @@ test("4A runner integration: --dom-exec gates (dry-run zero browser, confirmed r
   assert.equal(r.report.advanced.domExec.skipped, false);
   assert.ok(r.report.coverage.some((c) => /DOM execution proof/.test(c)));
 });
+
+// ---- Phase 4B: auth flow automation ----
+import {
+  parseHtmlForms, discoverLoginForm, csrfField, analyzeCsrfToken,
+  csrfFormFindings, isStateChangingForm, detectMfaOrCaptcha, detectLockout,
+  CookieJar, sessionFixationDecision, sessionTimeoutHints,
+  buildLoginBody, credentialsFromEnv, normalizeAuthFlowAccounts,
+  runAuthFlow, MAX_LOGIN_ATTEMPTS,
+} from "../lib/auth-flow.js";
+
+const FLOW_USER_A = "canary-user-a-SECRETVALUE";
+const FLOW_PASS_A = "canary-pass-a-SECRETVALUE";
+const FLOW_USER_B = "canary-user-b-SECRETVALUE";
+const FLOW_PASS_B = "canary-pass-b-SECRETVALUE";
+
+test("4B form discovery: login form, CSRF extraction, body building", () => {
+  const html = `<form method="get" action="/search"><input name="q"></form>` +
+    `<form method="post" action="/auth/login">` +
+    `<input type="hidden" name="csrf_token" value="9f2c7a1e8b4d6f0a3c5e9b7d1f8a6c4e">` +
+    `<input type="hidden" name="next" value="/account">` +
+    `<input name="email" type="email" autocomplete="username">` +
+    `<input name="password" type="password" autocomplete="current-password">` +
+    `<input name="remember" type="checkbox" value="1" checked>` +
+    `<button type="submit" name="go" value="1">Log in</button></form>`;
+  const found = discoverLoginForm(html, "https://lab.example.com/login");
+  assert.equal(found.usernameField.name, "email");
+  assert.equal(found.passwordField.name, "password");
+  assert.equal(found.csrfField.name, "csrf_token");
+  assert.equal(found.form.action, "https://lab.example.com/auth/login");
+  const built = buildLoginBody(found, FLOW_USER_A, FLOW_PASS_A);
+  const params = new URLSearchParams(built.body);
+  assert.equal(params.get("email"), FLOW_USER_A);
+  assert.equal(params.get("csrf_token"), "9f2c7a1e8b4d6f0a3c5e9b7d1f8a6c4e");
+  assert.equal(params.get("next"), "/account");
+  assert.equal(params.get("remember"), "1");
+  assert.ok(!built.fieldNames.join(" ").includes("SECRETVALUE"));
+  assert.equal(discoverLoginForm("<form><input name=q></form>",
+    "https://lab.example.com/"), null);
+  // Attribute order / quoting variants still parse.
+  const forms = parseHtmlForms(
+    `<form action='/transfer' method='post'><input value='x' name='amount'></form>`,
+    "https://lab.example.com/account");
+  assert.equal(forms[0].action, "https://lab.example.com/transfer");
+  assert.equal(forms[0].inputs[0].name, "amount");
+});
+
+test("4B CSRF analysis: missing/weak/strong tokens + SameSite interplay", () => {
+  assert.equal(analyzeCsrfToken("9f2c7a1e8b4d6f0a3c5e9b7d1f8a6c4e").weak, false);
+  assert.equal(analyzeCsrfToken("1234").weak, true);
+  assert.equal(analyzeCsrfToken("abcdefghij").weak, true); // sequential + short
+  assert.ok(!JSON.stringify(analyzeCsrfToken("1234")).includes('"1234"'));
+  const transfer = parseHtmlForms(
+    `<form method="post" action="/transfer"><input name="amount">` +
+    `<input name="recipient"></form>`, "https://lab.example.com/account");
+  assert.equal(isStateChangingForm(transfer[0]), true);
+  const none = csrfFormFindings(transfer, {
+    pageUrl: "https://lab.example.com/account",
+    sessionCookies: [{ name: "session", sameSite: "None" }],
+  });
+  assert.equal(none.findings[0].checkId, "auth.csrf.state-changing-form");
+  assert.equal(none.findings[0].severity, "medium");
+  assert.equal(none.findings[0].confidence, "candidate");
+  const strict = csrfFormFindings(transfer, {
+    pageUrl: "https://lab.example.com/account",
+    sessionCookies: [{ name: "session", sameSite: "Strict" }],
+  });
+  assert.equal(strict.findings.length, 0);
+  assert.match(strict.negatives.join(" "), /SameSite=Strict/);
+  const weak = csrfFormFindings(parseHtmlForms(
+    `<form method="post" action="/transfer">` +
+    `<input type="hidden" name="csrf_token" value="1234">` +
+    `<input name="amount"></form>`, "https://lab.example.com/account"),
+    { pageUrl: "https://lab.example.com/account", sessionCookies: [] });
+  assert.equal(weak.findings[0].checkId, "auth.csrf.token-weak");
+  assert.ok(!JSON.stringify(weak).includes('"1234"'));
+  const strong = csrfFormFindings(parseHtmlForms(
+    `<form method="post" action="/transfer">` +
+    `<input type="hidden" name="csrf_token" value="9f2c7a1e8b4d6f0a3c5e9b7d1f8a6c4e">` +
+    `<input name="amount"></form>`, "https://lab.example.com/account"),
+    { pageUrl: "https://lab.example.com/account", sessionCookies: [] });
+  assert.equal(strong.findings.length, 0);
+  assert.equal(csrfField(strong.details ? transfer[0] : null), null);
+});
+
+test("4B cookie jar + session decisions: scope, fixation, timeout hints", () => {
+  const jar = new CookieJar();
+  jar.absorb([
+    "lab_session=session-value-SECRETVALUE; Path=/lab; Secure; HttpOnly; SameSite=Lax; Max-Age=2592000",
+    "prefs=dark; Domain=example.com; Path=/",
+    "evil=x; Domain=other.example; Path=/",
+  ], "https://lab.example.com/lab/login");
+  assert.match(jar.headerFor("https://lab.example.com/lab/account"), /lab_session=/);
+  assert.ok(!jar.headerFor("https://lab.example.com/other").includes("lab_session"));
+  assert.ok(!jar.headerFor("http://lab.example.com/lab/account").includes("lab_session")); // Secure
+  assert.ok(!jar.names().includes("evil")); // unrelated domain rejected
+  assert.ok(!JSON.stringify(jar.metadata()).includes("SECRETVALUE"));
+  assert.ok(!JSON.stringify(jar.sessionValueHashes()).includes("SECRETVALUE"));
+  const pre = jar.sessionValueHashes();
+  assert.equal(sessionFixationDecision(pre, pre).verdict, "probable");
+  const jar2 = new CookieJar();
+  jar2.absorb(["lab_session=rotated-value; Path=/lab; Secure; HttpOnly"],
+    "https://lab.example.com/lab/login");
+  assert.equal(sessionFixationDecision(pre, jar2.sessionValueHashes()).verdict, "clean");
+  const timeout = sessionTimeoutHints(jar.sessionCookies(), new Headers());
+  assert.equal(timeout.longLived, true);
+  assert.equal(timeout.longestSeconds, 2592000);
+  assert.equal(detectMfaOrCaptcha({ body: "<p>Enter the verification code</p>" }).detected, true);
+  assert.equal(detectMfaOrCaptcha({ body: "<div class='g-recaptcha'></div>" }).kind, "captcha");
+  assert.equal(detectLockout({ status: 429, body: "Too many attempts" }).detected, true);
+  assert.equal(MAX_LOGIN_ATTEMPTS, 3);
+  const creds = credentialsFromEnv({
+    BFC_TEST_USER_A: FLOW_USER_A, BFC_TEST_PASS_A: FLOW_PASS_A,
+  });
+  assert.equal(creds.a.username, FLOW_USER_A);
+  assert.equal(creds.b, null);
+  assert.deepEqual(normalizeAuthFlowAccounts({ a: creds.a }).map((a) => a.label), ["A"]);
+});
+
+// Mock auth site with vulnerable/fixed twins. Session cookie values and
+// credentials carry SECRETVALUE canaries that must never be reported.
+function mockAuthFlow({ vuln = true, mode = "ok" } = {}) {
+  const calls = [];
+  const sessions = new Map(); // session id -> username (safe twin)
+  let counter = 0;
+  const page = (body, status = 200, headers = {}, setCookies = []) => {
+    const h = new Headers(headers);
+    for (const c of setCookies) h.append("set-cookie", c);
+    return { status, body, size: body.length, contentType: "text/html", headers: h };
+  };
+  const cookieOf = (opts, name) => {
+    const raw = opts.headers?.cookie || "";
+    for (const part of raw.split(";")) {
+      const eq = part.indexOf("=");
+      if (eq > 0 && part.slice(0, eq).trim() === name)
+        return part.slice(eq + 1).trim();
+    }
+    return null;
+  };
+  const credsOk = (fields) =>
+    /^canary-user-[ab]-SECRETVALUE$/.test(fields.get("username") || "") &&
+    /^canary-pass-[ab]-SECRETVALUE$/.test(fields.get("password") || "");
+  const fetcher = async (url, opts = {}) => {
+    const u = new URL(url);
+    const p = u.pathname;
+    calls.push(`${opts.method || "GET"} ${p}`);
+    if (p === "/lab")
+      return page("<html><body>Lab index</body></html>");
+    if (p === "/lab/login") {
+      const cookie = "lab_session=session-value-SECRETVALUE; Path=/; Secure; SameSite=None; Max-Age=2592000";
+      if ((opts.method || "GET") === "GET")
+        return page(`<html><body><form method="post" action="/lab/login">` +
+          `<input name="username"><input name="password" type="password">` +
+          `<button type="submit">Log in</button></form></body></html>`,
+          200, {}, [cookie]);
+      const fields = new URLSearchParams(opts.body || "");
+      if (mode === "mfa")
+        return page("<html><body>Enter the verification code from your authenticator app.</body></html>");
+      if (mode === "lockout")
+        return page("<html><body>Account locked. Too many attempts.</body></html>", 429);
+      if (mode === "fail" || !credsOk(fields))
+        return page(`<html><body>Invalid credentials.` +
+          `<form method="post" action="/lab/login"><input name="username">` +
+          `<input name="password" type="password"></form></body></html>`, 401, {}, [cookie]);
+      return page("", 302, { location: "/lab/account" }, [cookie]);
+    }
+    if (p === "/lab/account") {
+      if (cookieOf(opts, "lab_session") !== "session-value-SECRETVALUE")
+        return page("<html><body>Login required</body></html>", 401);
+      return page("<html><body>Welcome to the fake account. Logout</body></html>");
+    }
+    if (p === "/lab/transfer") {
+      if (cookieOf(opts, "lab_session") !== "session-value-SECRETVALUE")
+        return page("<html><body>Login required</body></html>", 401);
+      return page(`<html><body><form method="post" action="/lab/transfer">` +
+        `<input name="recipient"><input name="amount">` +
+        `<button type="submit">Transfer</button></form></body></html>`);
+    }
+    if (p === "/lab/login-safe") {
+      if ((opts.method || "GET") === "GET") {
+        const csrf = `csrf-token-SECRETVALUE-${++counter}`.padEnd(40, "x");
+        const pre = `safe-session-SECRETVALUE-pre-${counter}`;
+        return page(`<html><body><form method="post" action="/lab/login-safe">` +
+          `<input type="hidden" name="csrf_token" value="${csrf}">` +
+          `<input name="username"><input name="password" type="password">` +
+          `<button type="submit">Log in</button></form></body></html>`, 200, {}, [
+            `lab_session_safe=${pre}; Path=/lab; Secure; HttpOnly; SameSite=Lax`,
+            `lab_csrf=${csrf}; Path=/lab; Secure; HttpOnly; SameSite=Lax`,
+          ]);
+      }
+      const fields = new URLSearchParams(opts.body || "");
+      if (!fields.get("csrf_token") ||
+          fields.get("csrf_token") !== cookieOf(opts, "lab_csrf"))
+        return page("<html><body>CSRF token invalid</body></html>", 403);
+      if (!credsOk(fields))
+        return page("<html><body>Invalid credentials</body></html>", 401);
+      const session = `safe-session-SECRETVALUE-${++counter}`;
+      sessions.set(session, fields.get("username"));
+      return page("", 302, { location: "/lab/account-safe" }, [
+        `lab_session_safe=${session}; Path=/lab; Secure; HttpOnly; SameSite=Lax`,
+      ]);
+    }
+    if (p === "/lab/account-safe") {
+      if (!sessions.has(cookieOf(opts, "lab_session_safe")))
+        return page("<html><body>Login required</body></html>", 401);
+      return page("<html><body>Welcome to the fake account. Logout</body></html>");
+    }
+    if (p === "/lab/transfer-safe") {
+      if (!sessions.has(cookieOf(opts, "lab_session_safe")))
+        return page("<html><body>Login required</body></html>", 401);
+      const csrf = `csrf-token-SECRETVALUE-t${++counter}`.padEnd(40, "y");
+      return page(`<html><body><form method="post" action="/lab/transfer-safe">` +
+        `<input type="hidden" name="csrf_token" value="${csrf}">` +
+        `<input name="recipient"><input name="amount">` +
+        `<button type="submit">Transfer</button></form></body></html>`, 200, {}, [
+          `lab_csrf=${csrf}; Path=/lab; Secure; HttpOnly; SameSite=Lax`,
+        ]);
+    }
+    if (/^\/lab\/object\/[12]$/.test(p)) {
+      // IDOR-vulnerable object endpoint: any authenticated session reads any object.
+      if (!sessions.has(cookieOf(opts, "lab_session_safe")))
+        return page("<html><body>Login required</body></html>", 401);
+      return page(`<html><body>Fake object ${p.slice(-1)} private data</body></html>`);
+    }
+    return page("<html><body>Not found</body></html>", 404);
+  };
+  return { fetcher, calls };
+}
+
+const FLOW_ACCOUNTS = {
+  a: { username: FLOW_USER_A, password: FLOW_PASS_A },
+  b: { username: FLOW_USER_B, password: FLOW_PASS_B },
+};
+
+test("4B engine: vulnerable auth twins found, sessions captured, secrets absent", async () => {
+  const { fetcher, calls } = mockAuthFlow({ vuln: true });
+  const audits = [];
+  const report = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher, planner: "baseline",
+    limits: { minIntervalMs: 0 },
+    auditFn: async (host, action, detail) => audits.push(`${action} ${detail}`),
+    checks: { authFlow: true },
+    authFlow: {
+      loginUrl: "https://lab.example.com/lab/login",
+      protectedUrl: "https://lab.example.com/lab/account",
+      transferUrl: "https://lab.example.com/lab/transfer",
+      accounts: FLOW_ACCOUNTS,
+    },
+  });
+  const ids = report.findings.map((f) => f.checkId);
+  for (const id of ["auth.csrf.login-missing", "auth.csrf.state-changing-form",
+    "auth.session.fixation", "auth.session.long-lived",
+    "auth.session.cookie-flags"])
+    assert.ok(ids.includes(id), `missing ${id}: ${ids.join(",")}`);
+  const flow = report.advanced.authFlow;
+  assert.equal(flow.attempts, 2);
+  assert.ok(flow.accounts.every((a) => a.success && a.authCaptured));
+  assert.deepEqual(report.advanced.auth.aHeaderNames, ["cookie"]);
+  assert.equal(calls.filter((c) => c === "POST /lab/login").length, 2);
+  assert.ok(!calls.some((c) => c === "POST /lab/transfer")); // inspected, never submitted
+  const serialized = JSON.stringify(report) + audits.join("\n");
+  assert.ok(!serialized.includes("SECRETVALUE"), "credentials/cookie values must never be reported");
+  assert.ok(!serialized.includes(FLOW_USER_A) && !serialized.includes(FLOW_PASS_A));
+  for (const f of report.findings.filter((x) => x.checkId.startsWith("auth.")))
+    assert.ok(f.cvss?.vector?.startsWith("CVSS:3.1/"), `${f.checkId} needs a CVSS default`);
+});
+
+test("4B engine: fixed auth twins clean + captured sessions feed IDOR", async () => {
+  const { fetcher } = mockAuthFlow({ vuln: false });
+  const report = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher, planner: "baseline",
+    limits: { minIntervalMs: 0 },
+    checks: { authFlow: true, idor: true },
+    idorObjects: [{ aUrl: "https://lab.example.com/lab/object/1",
+      bUrl: "https://lab.example.com/lab/object/2" }],
+    authFlow: {
+      loginUrl: "https://lab.example.com/lab/login-safe",
+      protectedUrl: "https://lab.example.com/lab/account-safe",
+      transferUrl: "https://lab.example.com/lab/transfer-safe",
+      accounts: FLOW_ACCOUNTS,
+    },
+  });
+  const ids = report.findings.map((f) => f.checkId);
+  for (const id of ["auth.csrf.login-missing", "auth.csrf.state-changing-form",
+    "auth.csrf.token-weak", "auth.session.fixation",
+    "auth.session.long-lived", "auth.session.cookie-flags"])
+    assert.ok(!ids.includes(id), `unexpected ${id} on fixed twins`);
+  assert.ok(report.advanced.authFlow.accounts.every((a) => a.success));
+  // Captured sessions (no manual headers) drove the IDOR differential.
+  assert.ok(ids.includes("tier2.idor.differential"),
+    `captured sessions should feed IDOR: ${ids.join(",")}`);
+  assert.ok(!JSON.stringify(report).includes("SECRETVALUE"));
+});
+
+test("4B safety caps: MFA/lockout stop flow, failures never retried", async () => {
+  for (const mode of ["mfa", "lockout"]) {
+    const { fetcher, calls } = mockAuthFlow({ mode });
+    const result = await runAuthFlow({
+      request: async (url, opts) => fetcher(url, opts),
+      loginUrl: "https://lab.example.com/lab/login",
+      protectedUrl: "https://lab.example.com/lab/account",
+      accounts: normalizeAuthFlowAccounts(FLOW_ACCOUNTS),
+    });
+    assert.equal(result.advanced.attempts, 1, `${mode}: B must not be attempted`);
+    assert.equal(calls.filter((c) => c.startsWith("POST")).length, 1);
+    assert.match(result.advanced.stoppedReason, mode === "mfa" ? /mfa|captcha/i : /lockout/i);
+    assert.equal(result.advanced.accounts[0].authCaptured, false);
+    assert.ok(!JSON.stringify(result.advanced).includes("SECRETVALUE"));
+  }
+  const fail = mockAuthFlow({ mode: "fail" });
+  const failResult = await runAuthFlow({
+    request: async (url, opts) => fail.fetcher(url, opts),
+    loginUrl: "https://lab.example.com/lab/login",
+    accounts: normalizeAuthFlowAccounts(FLOW_ACCOUNTS),
+  });
+  assert.equal(failResult.advanced.attempts, 2); // one per account, no retries
+  assert.ok(failResult.advanced.accounts.every((a) => a.status === "login-failed"));
+  assert.ok(failResult.advanced.attempts <= MAX_LOGIN_ATTEMPTS);
+});
+
+test("4B opt-in default off: zero auth-flow requests without the toggle", async () => {
+  const { fetcher, calls } = mockAuthFlow({ vuln: true });
+  const report = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher, planner: "baseline",
+    limits: { minIntervalMs: 0 },
+    // Config supplied but checks.authFlow NOT set: still off.
+    authFlow: {
+      loginUrl: "https://lab.example.com/lab/login",
+      protectedUrl: "https://lab.example.com/lab/account",
+      transferUrl: "https://lab.example.com/lab/transfer",
+      accounts: FLOW_ACCOUNTS,
+    },
+  });
+  assert.ok(!calls.some((c) => c.includes("/lab/login")));
+  assert.ok(!calls.some((c) => c.includes("/lab/transfer")));
+  assert.ok(!calls.some((c) => c.startsWith("POST")));
+  assert.equal(report.advanced.authFlow, null);
+  assert.ok(!JSON.stringify(report).includes("SECRETVALUE"));
+});
+
+test("4B runner: env-only credentials, dry-run zero fetches, outputs secret-free", async () => {
+  const parsed = parseArgs(["--program", "p.json", "--target", "https://x.example/",
+    "--auth-flow", "--login-url", "https://x.example/login",
+    "--transfer-url", "https://x.example/transfer",
+    "--test-user-a-env", "MY_USER_A"]);
+  assert.equal(parsed.authFlow, true);
+  assert.equal(parsed.loginUrl, "https://x.example/login");
+  assert.equal(parsed.testUserAEnv, "MY_USER_A");
+  assert.throws(() => parseArgs(["--test-pass-a", FLOW_PASS_A]), /Unknown argument/);
+  const env = {
+    BFC_TEST_USER_A: FLOW_USER_A, BFC_TEST_PASS_A: FLOW_PASS_A,
+    BFC_TEST_USER_B: FLOW_USER_B, BFC_TEST_PASS_B: FLOW_PASS_B,
+  };
+  const logs = [];
+  let fetched = 0;
+  const dry = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    authFlow: true, loginUrl: "https://lab.example.com/lab/login",
+    protectedUrl: "https://lab.example.com/lab/account",
+    transferUrl: "https://lab.example.com/lab/transfer",
+    env, fetcher: async () => { fetched++; throw new Error("must not fetch"); },
+    log: (line) => logs.push(line),
+  });
+  assert.equal(dry.ok, true, JSON.stringify(dry.refusals));
+  assert.equal(fetched, 0);
+  assert.equal(dry.plan.advanced.authFlow.accountsConfigured.a, true);
+  assert.ok(!logs.join("\n").includes("SECRETVALUE"));
+  assert.ok(!JSON.stringify(dry.plan).includes("SECRETVALUE"));
+  // Missing env credentials refuse before any request.
+  const missing = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    authFlow: true, loginUrl: "https://lab.example.com/lab/login",
+    env: {}, fetcher: async () => { fetched++; throw new Error("must not fetch"); },
+    log: () => {},
+  });
+  assert.equal(missing.ok, false);
+  assert.match(missing.refusals.join(" "), /BFC_TEST_USER_A/);
+  assert.equal(fetched, 0);
+  // Confirmed run: findings + all five outputs secret-free.
+  const { fetcher } = mockAuthFlow({ vuln: true });
+  const out = await mkdtemp(path.join(tmpdir(), "bfc-runner-4b-"));
+  const runLogs = [];
+  const r = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    confirm: true, authorized: true, fetcher, out, env,
+    authFlow: true, loginUrl: "https://lab.example.com/lab/login",
+    protectedUrl: "https://lab.example.com/lab/account",
+    transferUrl: "https://lab.example.com/lab/transfer",
+    log: (line) => runLogs.push(line),
+  });
+  assert.equal(r.ok, true, JSON.stringify(r.refusals));
+  assert.ok(r.report.findings.some((f) => f.checkId === "auth.session.fixation"));
+  assert.ok(r.report.advanced.authFlow.accounts.every((a) => a.success));
+  for (const file of Object.values(r.outputs)) {
+    const content = await readFileFs(file, "utf8");
+    assert.ok(!content.includes("SECRETVALUE"), `${file} must not contain credential/cookie values`);
+    assert.ok(!content.includes(FLOW_USER_A), `${file} must not contain usernames`);
+  }
+  assert.ok(!runLogs.join("\n").includes("SECRETVALUE"));
+  assert.ok(!r.auditLines.join("\n").includes("SECRETVALUE"));
+});
+
+test("4B lab routes: vuln/safe login + transfer shapes", async () => {
+  const login = await import("../app/lab/login/route.js");
+  const loginSafe = await import("../app/lab/login-safe/route.js");
+  const transfer = await import("../app/lab/transfer/route.js");
+  const transferSafe = await import("../app/lab/transfer-safe/route.js");
+  const vulnPage = await (await login.GET()).text();
+  assert.ok(discoverLoginForm(vulnPage, "https://lab.example.com/lab/login"));
+  assert.equal(discoverLoginForm(vulnPage, "https://lab.example.com/lab/login").csrfField, null);
+  const safeRes = await loginSafe.GET();
+  const safePage = await safeRes.text();
+  const safeForm = discoverLoginForm(safePage, "https://lab.example.com/lab/login-safe");
+  assert.ok(safeForm.csrfField);
+  assert.equal(analyzeCsrfToken(safeForm.csrfField.value).weak, false);
+  assert.ok(safeRes.headers.getSetCookie().some((c) => /lab_session_safe=/.test(c) && /HttpOnly/.test(c)));
+  const unauth = await transfer.GET(new Request("https://lab.example.com/lab/transfer"));
+  assert.equal(unauth.status, 401);
+  const unauthSafe = await transferSafe.GET(new Request("https://lab.example.com/lab/transfer-safe"));
+  assert.equal(unauthSafe.status, 401);
+});
