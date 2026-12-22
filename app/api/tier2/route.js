@@ -5,6 +5,7 @@ import { saveTier2Scan } from "../../../lib/store.js";
 import { parseAuthHeaders } from "../../../lib/auth-headers.js";
 import { apiJson, requestId, clientIp, rateLimitInfo } from "../../../lib/api-helpers.js";
 import { mintCanaryToken, hashCanaryToken, canaryConfigured } from "../../../lib/canary.js";
+import { validateWorkflowDefinition } from "../../../lib/workflow.js";
 import { getCanaryStatus, canaryStoreConfigured } from "../../../lib/canary-store.js";
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -78,6 +79,7 @@ export async function POST(req) {
     massAssignmentPost: body.checks?.massAssignmentPost === true,
     blindSsrf: body.checks?.blindSsrf === true,
     authFlow: body.checks?.authFlow === true, // Phase 4B opt-in
+    workflow: body.checks?.workflow === true, // Phase 5A opt-in
   };
   const idorObjects = (Array.isArray(body.idorObjects) ? body.idorObjects : []).slice(0, 10)
     .map((pair) => ({ aUrl: String(pair?.aUrl || "").slice(0, 2048), bUrl: String(pair?.bUrl || "").slice(0, 2048) }));
@@ -97,6 +99,26 @@ export async function POST(req) {
     accounts: { a: credOpt(body.authFlow.accounts?.a),
       b: credOpt(body.authFlow.accounts?.b) },
   } : undefined;
+  // Phase 5A workflow: user-designated steps (object or JSON string).
+  // Validated here so definition errors are a clean 400; parameter and
+  // extracted values are memory-only and never logged/persisted.
+  let workflow;
+  if (checks.workflow) {
+    const rawWorkflow = body.workflow;
+    const size = typeof rawWorkflow === "string" ? rawWorkflow.length
+      : JSON.stringify(rawWorkflow ?? null).length;
+    if (rawWorkflow === undefined || rawWorkflow === null || rawWorkflow === "")
+      return apiJson({ error: "Workflow check needs a workflow definition (steps JSON)." },
+        { status: 400, requestId: rid, rateLimit: rl() });
+    if (size > 20_000)
+      return apiJson({ error: "Workflow definition is too large (cap 20000 characters)." },
+        { status: 400, requestId: rid, rateLimit: rl() });
+    const validated = validateWorkflowDefinition(rawWorkflow, { baseUrl: body.url });
+    if (!validated.ok)
+      return apiJson({ error: `Workflow definition invalid: ${validated.errors.join(" ")}` },
+        { status: 400, requestId: rid, rateLimit: rl() });
+    workflow = rawWorkflow;
+  }
   const storedXss = body.storedXss && typeof body.storedXss === "object" ? {
     submitUrl: pathOpt(body.storedXss.submitUrl),
     listingUrl: pathOpt(body.storedXss.listingUrl),
@@ -138,7 +160,7 @@ export async function POST(req) {
       // logged/audited/persisted/echoed (report carries length only).
       resetTokenSample: typeof body.resetTokenSample === "string"
         ? body.resetTokenSample.slice(0, 512) : undefined,
-      authFlow,
+      authFlow, workflow,
     });
     const saved = await saveTier2Scan(report);
     return apiJson({

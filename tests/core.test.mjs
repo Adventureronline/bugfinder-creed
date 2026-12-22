@@ -3410,3 +3410,318 @@ test("4C workspaces: activity log records actions without secrets", async () => 
   const layout = readFileSync(new URL("../app/layout.js", import.meta.url), "utf8");
   assert.match(layout, /href="\/workspaces"/);
 });
+
+// ---- Phase 5A: multi-step workflow testing ------------------------------
+import {
+  validateWorkflowDefinition, runWorkflow, extractVariables,
+  substituteTemplate, tamperValueFor, workflowStepSuccess,
+  MAX_WORKFLOW_STEPS, MAX_WORKFLOW_REQUESTS,
+} from "../lib/workflow.js";
+import { handleLabCheckout } from "../lib/lab-checkout.js";
+
+const WF_SECRET = "workflow-param-SECRETVALUE";
+function labWorkflowDef(safe = false) {
+  const base = safe ? "/lab/checkout-safe" : "/lab/checkout";
+  return {
+    name: safe ? "Lab checkout safe" : "Lab checkout",
+    checks: { orderInversion: true },
+    steps: [
+      { name: "cart", url: `https://lab.example.com${base}/cart`, method: "POST",
+        params: { item: "lab-widget", qty: 1 }, expectStatus: 200,
+        successIncludes: "\"ok\":true", extract: { orderId: "$.orderId" } },
+      { name: "details", url: `https://lab.example.com${base}/details`, method: "POST",
+        params: { name: WF_SECRET, coupon: "LAB10" }, expectStatus: 200,
+        successIncludes: "\"ok\":true", consumable: true },
+      { name: "pay", url: `https://lab.example.com${base}/pay`, method: "POST",
+        params: { price: 90 }, expectStatus: 200,
+        successIncludes: "\"ok\":true", tamper: true },
+      { name: "confirm", url: `https://lab.example.com${base}/confirm`, method: "POST",
+        params: { orderId: "{{orderId}}" }, expectStatus: 200,
+        successIncludes: "\"confirmed\":true" },
+    ],
+  };
+}
+// Mock fetcher delegating checkout paths to the real lab handler, so
+// engine tests exercise the shipped fixture state machines.
+function mockCheckoutFetcher({ safe = false } = {}) {
+  const calls = [];
+  const fetcher = async (url, opts = {}) => {
+    const u = new URL(url);
+    calls.push(`${opts.method || "GET"} ${u.pathname}`);
+    if (u.pathname.startsWith("/lab/checkout")) {
+      const step = u.pathname.split("/").pop();
+      const res = await handleLabCheckout(
+        new Request(url, { method: opts.method || "GET",
+          headers: opts.headers, body: opts.body }), step, { safe });
+      const body = await res.text();
+      return { status: res.status, headers: res.headers, body,
+        size: body.length, contentType: "application/json" };
+    }
+    const body = "<html><body>Lab index</body></html>";
+    return { status: u.pathname === "/lab" ? 200 : 404,
+      headers: new Headers({ "content-type": "text/html" }), body,
+      size: body.length, contentType: "text/html" };
+  };
+  return { fetcher, calls };
+}
+
+test("5A validation: extraction, substitution, caps, host-variable rejection", () => {
+  assert.equal(MAX_WORKFLOW_STEPS, 8);
+  assert.equal(MAX_WORKFLOW_REQUESTS, 30);
+  const ok = validateWorkflowDefinition(labWorkflowDef());
+  assert.equal(ok.ok, true, JSON.stringify(ok.errors));
+  assert.deepEqual(ok.workflow.variableNames, ["orderId"]);
+  // JSON-string input + relative URLs resolved against the target.
+  const rel = validateWorkflowDefinition(JSON.stringify({
+    steps: [
+      { name: "a", url: "/lab/checkout/cart", method: "POST",
+        extract: { orderId: { jsonPath: "$.orderId" }, total: "total\":(\\d+)" } },
+      { name: "b", url: "/lab/checkout/confirm", method: "POST",
+        params: { orderId: "{{orderId}}" } },
+    ] }), { baseUrl: "https://lab.example.com/lab" });
+  assert.equal(rel.ok, true, JSON.stringify(rel.errors));
+  assert.equal(rel.workflow.steps[0].url, "https://lab.example.com/lab/checkout/cart");
+  const extracted = extractVariables(
+    JSON.stringify({ orderId: "ord-123", total: 90, nested: { id: "x9" } }),
+    rel.workflow.steps[0].extract);
+  assert.equal(extracted.values.orderId, "ord-123");
+  assert.equal(extracted.values.total, "90");
+  assert.deepEqual(extracted.extractedNames, ["orderId", "total"]);
+  assert.equal(substituteTemplate("/o/{{orderId}}", { orderId: "a/b c" },
+    { encode: true }).value, "/o/a%2Fb%20c");
+  assert.equal(substituteTemplate("{{missing}}", {}).ok, false);
+  assert.equal(tamperValueFor("price", 90), "0.01");
+  assert.equal(tamperValueFor("qty", 2), "-1");
+  assert.equal(workflowStepSuccess({ expectStatus: 200, successIncludes: "ok" },
+    { status: 200, body: "OK" }), true);
+  assert.equal(workflowStepSuccess({ expectStatus: 200 },
+    { status: 409, body: "ok" }), false);
+  // Caps and unsafe definitions are refused with generic errors.
+  const nine = validateWorkflowDefinition({ steps: Array.from({ length: 9 },
+    (_, i) => ({ name: `s${i}`, url: `https://lab.example.com/s${i}` })) });
+  assert.equal(nine.ok, false);
+  assert.match(nine.errors.join(" "), /cap is 8/);
+  const hostVar = validateWorkflowDefinition({ steps: [
+    { name: "a", url: "https://lab.example.com/a", extract: { h: "$.h" } },
+    { name: "b", url: "https://{{h}}/b" } ] });
+  assert.equal(hostVar.ok, false);
+  assert.match(hostVar.errors.join(" "), /scheme\/host/);
+  const earlyUse = validateWorkflowDefinition({ steps: [
+    { name: "a", url: "https://lab.example.com/a/{{later}}" },
+    { name: "b", url: "https://lab.example.com/b", extract: { later: "$.x" } } ] });
+  assert.equal(earlyUse.ok, false);
+  assert.match(earlyUse.errors.join(" "), /used before/);
+  const evilRegex = validateWorkflowDefinition({ steps: [
+    { name: "a", url: "https://lab.example.com/a", extract: { x: "(a+)+$" } },
+    { name: "b", url: "https://lab.example.com/b" } ] });
+  assert.equal(evilRegex.ok, false);
+  assert.equal(validateWorkflowDefinition("{not json").ok, false);
+  assert.equal(validateWorkflowDefinition({ steps: [
+    { name: "only", url: "https://lab.example.com/a" } ] }).ok, false);
+});
+
+test("5A engine: vulnerable checkout — skip/tamper/replay/inversion confirmed, values absent", async () => {
+  const { fetcher, calls } = mockCheckoutFetcher({ safe: false });
+  const audits = [];
+  const report = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher, planner: "baseline",
+    limits: { minIntervalMs: 0 },
+    auditFn: async (host, action, detail) => audits.push(`${action} ${detail}`),
+    checks: { workflow: true }, workflow: labWorkflowDef(false),
+  });
+  const ids = report.findings.map((f) => f.checkId);
+  for (const id of ["workflow.step-skip", "workflow.price-tamper",
+    "workflow.step-replay", "workflow.order-inversion"])
+    assert.ok(ids.includes(id), `missing ${id}: ${ids.join(",")}`);
+  const wf = report.advanced.workflow;
+  assert.equal(wf.enabled, true);
+  assert.deepEqual(wf.verdicts, { baseline: "clean", skip: "finding",
+    replay: "finding", tamper: "finding", orderInversion: "finding" });
+  assert.equal(wf.requestsUsed, 16);
+  assert.ok(wf.requestsUsed <= MAX_WORKFLOW_REQUESTS);
+  assert.deepEqual(wf.variableNames, ["orderId"]);
+  assert.equal(wf.scenarios.length, 5);
+  assert.ok(wf.scenarios[0].steps.every((s) => s.status === 200 && s.success));
+  assert.deepEqual(wf.scenarios[0].steps[0].extracted, ["orderId"]);
+  assert.ok(calls.filter((c) => c.startsWith("POST /lab/checkout/")).length === 16);
+  const serialized = JSON.stringify(report) + audits.join("\n");
+  assert.ok(!serialized.includes(WF_SECRET), "parameter values must never be reported");
+  assert.ok(!serialized.includes("lab-order-"), "extracted values must never be reported");
+  assert.ok(!serialized.includes("LAB10"), "coupon value must never be reported");
+  for (const f of report.findings.filter((x) => x.checkId.startsWith("workflow."))) {
+    assert.equal(f.confidence, "confirmed");
+    assert.ok(f.cvss?.vector?.startsWith("CVSS:3.1/"), `${f.checkId} needs a CVSS default`);
+    assert.ok(!f.url.includes("?"), "finding URL carries no query values");
+  }
+});
+
+test("5A engine: safe checkout twin — every workflow verdict clean", async () => {
+  const { fetcher } = mockCheckoutFetcher({ safe: true });
+  const report = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher, planner: "baseline",
+    limits: { minIntervalMs: 0 },
+    checks: { workflow: true }, workflow: labWorkflowDef(true),
+  });
+  assert.deepEqual(report.advanced.workflow.verdicts,
+    { baseline: "clean", skip: "clean", replay: "clean",
+      tamper: "clean", orderInversion: "clean" });
+  assert.ok(!report.findings.some((f) => f.checkId.startsWith("workflow.")));
+  assert.ok(report.negatives.some((n) => /step-skip/.test(n)));
+  assert.ok(report.negatives.some((n) => /tamper/.test(n)));
+  assert.ok(report.negatives.some((n) => /step-replay/.test(n)));
+  assert.ok(!JSON.stringify(report).includes(WF_SECRET));
+});
+
+test("5A scope + caps: off-host step zero requests, denylist exact-URL exception, request cap", async () => {
+  // Off-host step: scope pre-check refuses before any workflow request.
+  let fetched = 0;
+  const offHost = validateWorkflowDefinition({ steps: [
+    { name: "a", url: "https://lab.example.com/lab/checkout/cart", method: "POST" },
+    { name: "b", url: "https://other.example.net/confirm", method: "POST" } ] });
+  assert.equal(offHost.ok, true);
+  const denied = await runWorkflow({
+    workflow: offHost.workflow,
+    request: async () => { fetched++; throw new Error("must not fetch"); },
+    scopeDecider: (u) => decideScope(u, T2_VERIFIED),
+  });
+  assert.equal(fetched, 0);
+  assert.equal(denied.requestsUsed, 0);
+  assert.equal(denied.outcome, "inconclusive");
+  assert.match(denied.coverage.join(" "), /outside scope/);
+  // Request cap: scenarios stop at the cap, never exceed it.
+  const { fetcher } = mockCheckoutFetcher({ safe: false });
+  const capped = await runWorkflow({
+    workflow: validateWorkflowDefinition(labWorkflowDef(false)).workflow,
+    request: async (url, opts) => {
+      const r = await fetcher(url, opts);
+      return { ...r, url };
+    },
+    scopeDecider: (u) => decideScope(u, T2_VERIFIED),
+    maxRequests: 5,
+  });
+  assert.equal(capped.requestsUsed, 5);
+  assert.equal(capped.advanced.verdicts.tamper, "inconclusive");
+  // Denylist exception: exact designated workflow URL only. The crawl
+  // link to the same path is never fetched outside the workflow.
+  const calls = [];
+  const denyFetcher = async (url, opts = {}) => {
+    const u = new URL(url);
+    calls.push(`${opts.method || "GET"} ${u.pathname}`);
+    const body = u.pathname === "/lab"
+      ? `<html><body><a href="/lab/delete">delete</a></body></html>`
+      : JSON.stringify({ ok: true, confirmed: true });
+    return { status: 200, headers: new Headers({ "content-type": "text/html" }),
+      body, size: body.length, contentType: "text/html" };
+  };
+  const report = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher: denyFetcher, planner: "baseline",
+    limits: { minIntervalMs: 0 },
+    checks: { workflow: true },
+    workflow: { name: "denylist exception", steps: [
+      { name: "start", url: "https://lab.example.com/lab/start", method: "POST",
+        successIncludes: "\"ok\":true" },
+      { name: "delete-order", url: "https://lab.example.com/lab/delete", method: "POST",
+        successIncludes: "\"confirmed\":true" } ] },
+  });
+  // Baseline + skip fetched the designated URL; crawl never did.
+  assert.equal(calls.filter((c) => c === "POST /lab/delete").length, 2);
+  assert.ok(!calls.includes("GET /lab/delete"));
+  assert.ok(report.findings.some((f) => f.checkId === "workflow.step-skip"));
+});
+
+test("5A opt-in default off: zero workflow requests without the toggle", async () => {
+  const { fetcher, calls } = mockCheckoutFetcher({ safe: false });
+  const report = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher, planner: "baseline",
+    limits: { minIntervalMs: 0 },
+    workflow: labWorkflowDef(false), // supplied but checks.workflow NOT set
+  });
+  assert.ok(!calls.some((c) => c.includes("/lab/checkout")));
+  assert.equal(report.advanced.workflow, null);
+  assert.ok(!JSON.stringify(report).includes(WF_SECRET));
+});
+
+test("5A runner: --workflow dry-run zero fetches, confirmed run outputs value-free", async () => {
+  const parsed = parseArgs(["--program", "p.json", "--target", "https://x.example/",
+    "--workflow", "programs/workflow-lab.json"]);
+  assert.equal(parsed.workflow, "programs/workflow-lab.json");
+  const logs = [];
+  let fetched = 0;
+  const dry = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    workflowData: labWorkflowDef(false),
+    fetcher: async () => { fetched++; throw new Error("must not fetch"); },
+    log: (line) => logs.push(line),
+  });
+  assert.equal(dry.ok, true, JSON.stringify(dry.refusals));
+  assert.equal(fetched, 0);
+  assert.equal(dry.plan.advanced.workflow.steps.length, 4);
+  assert.deepEqual(dry.plan.advanced.workflow.variableNames, ["orderId"]);
+  assert.ok(!logs.join("\n").includes(WF_SECRET));
+  assert.ok(!JSON.stringify(dry.plan).includes(WF_SECRET));
+  assert.ok(!JSON.stringify(dry.plan).includes("LAB10"));
+  // Invalid definition refuses before any request.
+  const invalid = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    workflowData: { steps: [{ name: "only", url: "https://lab.example.com/a" }] },
+    fetcher: async () => { fetched++; throw new Error("must not fetch"); },
+    log: () => {},
+  });
+  assert.equal(invalid.ok, false);
+  assert.match(invalid.refusals.join(" "), /Workflow definition invalid/);
+  assert.equal(fetched, 0);
+  // Confirmed run against the vulnerable mock: findings + outputs clean.
+  const { fetcher } = mockCheckoutFetcher({ safe: false });
+  const out = await mkdtemp(path.join(tmpdir(), "bfc-runner-5a-"));
+  const runLogs = [];
+  const r = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    confirm: true, authorized: true, fetcher, out,
+    workflowData: labWorkflowDef(false),
+    log: (line) => runLogs.push(line),
+  });
+  assert.equal(r.ok, true, JSON.stringify(r.refusals));
+  assert.ok(r.report.findings.some((f) => f.checkId === "workflow.step-skip"));
+  assert.equal(r.report.advanced.workflow.verdicts.tamper, "finding");
+  for (const file of Object.values(r.outputs)) {
+    const content = await readFileFs(file, "utf8");
+    assert.ok(!content.includes(WF_SECRET), `${file} must not contain parameter values`);
+    assert.ok(!content.includes("lab-order-"), `${file} must not contain extracted values`);
+    assert.ok(!content.includes("LAB10"), `${file} must not contain coupon values`);
+  }
+  assert.ok(!runLogs.join("\n").includes(WF_SECRET));
+  assert.ok(!r.auditLines.join("\n").includes(WF_SECRET));
+});
+
+test("5A lab routes: checkout twins enforce/reject as labelled", async () => {
+  const checkout = await import("../app/lab/checkout/[step]/route.js");
+  const checkoutSafe = await import("../app/lab/checkout-safe/[step]/route.js");
+  const post = (route, step, body = "", cookie = null) => route.POST(
+    new Request(`https://lab.example.com/lab/checkout/${step}`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded",
+        ...(cookie ? { cookie } : {}) },
+      body,
+    }), { params: Promise.resolve({ step }) });
+  // Vulnerable: fresh-session confirm succeeds.
+  const skip = await post(checkout, "confirm", "orderId=whatever");
+  assert.equal(skip.status, 200);
+  assert.equal((await skip.json()).confirmed, true);
+  // Safe: fresh-session confirm rejected; cart issues a session cookie.
+  const safeSkip = await post(checkoutSafe, "confirm", "orderId=whatever");
+  assert.equal(safeSkip.status, 409);
+  const cart = await post(checkoutSafe, "cart", "item=lab-widget&qty=1");
+  assert.equal(cart.status, 200);
+  const cartBody = await cart.json();
+  assert.ok(cartBody.orderId.startsWith("lab-order-"));
+  const cookie = cart.headers.getSetCookie()
+    .find((c) => c.startsWith("lab_checkout_safe=")).split(";")[0];
+  const tamper = await post(checkoutSafe, "pay", "price=0.01", cookie);
+  assert.equal(tamper.status, 409); // out of order before details
+  const details = await post(checkoutSafe, "details", "coupon=LAB10", cookie);
+  assert.equal((await details.json()).total, 90);
+  const replay = await post(checkoutSafe, "details", "coupon=LAB10", cookie);
+  assert.equal(replay.status, 409); // coupon consumed
+  const badPrice = await post(checkoutSafe, "pay", "price=0.01", cookie);
+  assert.equal(badPrice.status, 400); // server-side total enforced
+});

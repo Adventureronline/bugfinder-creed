@@ -263,6 +263,24 @@ no retries, identification headers sent. Matches become **candidate**
 findings — leads to verify manually, never confirmed. If the binary is
 absent, the run notes the skip and continues.
 
+## Multi-step workflow testing (Phase 5A, opt-in)
+
+Designate an ordered workflow (cart → details → pay → confirm shape) in a JSON file and the runner tests whether the server enforces it: baseline flow with a memory-only cookie jar and `{{variable}}` substitution from `extract` (regex or JSONPath-lite `$.order.id`), then fresh-session adversarial variants — **step-skip** (final step first), **price/quantity tamper** (low/negative value in the designated numeric step), **step replay** (consumed coupon/token step repeated), and **order inversion** only if `checks.orderInversion` is set in the definition.
+
+```bash
+node runner/run.mjs --program programs/lab-local.json \
+  --target https://bugfinder-creed.vercel.app/lab \
+  --workflow programs/workflow-lab.json            # dry-run: plan only
+node runner/run.mjs --program programs/lab-local.json \
+  --target https://bugfinder-creed.vercel.app/lab \
+  --workflow programs/workflow-lab.json \
+  --confirm --i-have-authorization                 # real run
+```
+
+`programs/workflow-lab.json` targets the vulnerable lab checkout twin (`/lab/checkout/*`: skip-to-confirm, coupon replay and price tamper all accepted); change `checkout` to `checkout-safe` in the step URLs for the fixed twin (all verdicts clean). The lab twins keep in-memory state keyed by session cookie (per-instance, ephemeral).
+
+Rules: caps **≤8 steps / ≤30 workflow requests**; POSTs happen **only inside your designated workflow**; denylisted path segments are refused except your exact designated step URLs, and every other scope rule (program pattern, scheme, port, private/internal, sensitive TLD) is re-checked per request — a step outside program scope refuses the run, dry-run included. The dry-run plan shows step methods/paths and variable names only. Parameter, extracted and cookie values never appear in the plan, logs, audit file or any output. **Safe test data only** — designated steps are state-changing by design, and the same automation/attestation/dual-flag gates as every real run apply.
+
 ## Outputs (local files only — never auto-submitted)
 
 Default `runner-output/<host>-<timestamp>/` (or `--out <dir>`):

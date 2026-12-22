@@ -35,6 +35,7 @@ import { parseHar } from "../lib/har.js";
 import { parseOpenApi } from "../lib/openapi.js";
 import { parseAuthHeaders } from "../lib/auth-headers.js";
 import { credentialsFromEnv, AUTH_FLOW_CREDENTIAL_ENV } from "../lib/auth-flow.js";
+import { validateWorkflowDefinition } from "../lib/workflow.js";
 import { runDomExec } from "./dom-runner.mjs";
 import { sourcesFromReport, DOM_EXEC_HONESTY } from "../lib/dom-exec.js";
 
@@ -45,7 +46,7 @@ export function parseArgs(argv) {
     authAHeaders: [], authBHeaders: [], graphql: false, corsDeep: false, rateLimit: false,
     storedXss: false, storedXssPost: false, domXss: false, authHardening: false,
     logoutInvalidation: false, apiFuzz: false, massAssignmentPost: false, blindSsrf: false, domExec: false,
-    authFlow: false };
+    authFlow: false, workflow: undefined };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--program") args.program = argv[++i];
@@ -84,6 +85,7 @@ export function parseArgs(argv) {
     else if (a === "--test-pass-a-env") args.testPassAEnv = argv[++i];
     else if (a === "--test-user-b-env") args.testUserBEnv = argv[++i];
     else if (a === "--test-pass-b-env") args.testPassBEnv = argv[++i];
+    else if (a === "--workflow") args.workflow = argv[++i];
     else if (a === "--blind-ssrf") args.blindSsrf = true;
     else if (a === "--canary-base") { args.blindSsrf = true; args.canaryBase = argv[++i]; }
     else if (a === "--nuclei") args.nuclei = true;
@@ -155,6 +157,18 @@ Options:
                             stop for a manual step. Captured sessions feed
                             IDOR/auth checks; CSRF + session-fixation
                             checks included. Values memory-only.
+  --workflow <file>         Multi-step workflow testing (Phase 5A, opt-in):
+                            user-designated steps JSON (see
+                            programs/workflow-lab.json). Baseline flow with
+                            cookie jar + {{variable}} extraction, then
+                            fresh-session step-skip, price/quantity tamper,
+                            consumed-step replay, and order inversion only
+                            if checks.orderInversion is set. Caps <=8 steps /
+                            <=30 workflow requests. POSTs ONLY inside the
+                            designated workflow; denylisted segments refused
+                            except the exact designated step URLs. Safe test
+                            data only; parameter/extracted/cookie values
+                            never written to outputs (names/paths/statuses).
   --blind-ssrf --canary-base https://bugfinder-creed.vercel.app
                             Inject signed canary URLs into URL-like params;
                             tokens minted/polled via the canary deployment
@@ -242,9 +256,6 @@ export async function runRunner(opts = {}) {
   const wantIdor = Boolean(opts.idorAUrl || opts.idorBUrl);
   if (wantIdor && !(opts.idorAUrl && opts.idorBUrl))
     refusals.push("IDOR differential needs both --idor-a-url and --idor-b-url.");
-  if (wantIdor && (!authParsedA.names.length || !authParsedB.names.length) &&
-      !(opts.authFlow === true && flowCredentials.a && flowCredentials.b))
-    refusals.push("IDOR differential needs both test accounts: set BFC_AUTH_A/BFC_AUTH_B (preferred), --auth-a-header/--auth-b-header, or --auth-flow with BFC_TEST_*_A/_B credentials.");
   const checks = {
     idor: wantIdor, graphql: opts.graphql === true,
     corsDeep: opts.corsDeep === true, rateLimit: opts.rateLimit === true,
@@ -255,6 +266,7 @@ export async function runRunner(opts = {}) {
     massAssignmentPost: opts.massAssignmentPost === true,
     blindSsrf: opts.blindSsrf === true, domExec: opts.domExec === true,
     authFlow: opts.authFlow === true,
+    workflow: Boolean(opts.workflow || opts.workflowData !== undefined),
   };
   // Phase 4B credentials: env only. Flags reference env var NAMES,
   // never values, so secrets stay out of shell history/process lists.
@@ -270,6 +282,9 @@ export async function runRunner(opts = {}) {
       if (!ENV_NAME_RE.test(name))
         refusals.push(`Credential env var name "${String(name).slice(0, 40)}" is invalid; flags reference env var NAMES (e.g. BFC_TEST_USER_A), never credential values.`);
   const flowCredentials = credentialsFromEnv(env, credentialEnvNames);
+  if (wantIdor && (!authParsedA.names.length || !authParsedB.names.length) &&
+      !(opts.authFlow === true && flowCredentials.a && flowCredentials.b))
+    refusals.push("IDOR differential needs both test accounts: set BFC_AUTH_A/BFC_AUTH_B (preferred), --auth-a-header/--auth-b-header, or --auth-flow with BFC_TEST_*_A/_B credentials.");
   if (checks.authFlow) {
     if (!opts.loginUrl)
       refusals.push("Auth flow needs --login-url <url> (the login page on the in-scope host).");
@@ -306,6 +321,45 @@ export async function runRunner(opts = {}) {
     seedNotes.push(`${kind}: ${parsed.seeds.length} seed(s) kept, ` +
       `${parsed.stats.nonGetDropped || 0} non-GET dropped, ${parsed.stats.offHostDropped || 0} off-host dropped, ` +
       `${parsed.stats.sensitiveParamsStripped || 0} credential param(s) stripped`);
+  }
+
+  // --- Phase 5A workflow definition (user-designated steps) ---
+  let workflowDef;
+  let workflowSummary = null;
+  if (checks.workflow) {
+    let rawWorkflow = opts.workflowData;
+    if (rawWorkflow === undefined) {
+      try { rawWorkflow = JSON.parse(await readFile(opts.workflow, "utf8")); }
+      catch (e) { refusals.push(`Cannot read/parse workflow file ${opts.workflow}: ${e.message}`); }
+    }
+    if (rawWorkflow !== undefined) {
+      const validated = validateWorkflowDefinition(rawWorkflow,
+        { baseUrl: opts.target || undefined });
+      if (!validated.ok)
+        refusals.push(...validated.errors.map((e) => `Workflow definition invalid: ${e}`));
+      else {
+        workflowDef = rawWorkflow;
+        workflowSummary = {
+          name: validated.workflow.name,
+          steps: validated.workflow.steps.map((st) =>
+            ({ name: st.name, method: st.method, path: st.path })),
+          variableNames: validated.workflow.variableNames,
+          checks: validated.workflow.checks,
+          valuesStored: false,
+        };
+        // Step scope pre-check (dry-run included): designated steps
+        // must be in program scope; a denylisted segment is the one
+        // documented exact-URL exception, anything else refuses.
+        if (program) {
+          for (const step of validated.workflow.steps) {
+            const d = decideProgramScope(step.scopeUrl, program);
+            if (!d.allowed &&
+                !(d.reasons.length === 1 && /denylisted/.test(d.reasons[0])))
+              refusals.push(`Workflow step "${step.name}" (${step.path}) is outside program scope: ${d.reasons.join(" ")}`);
+          }
+        }
+      }
+    }
   }
 
   // --- gates that apply even to dry-run ---
@@ -358,6 +412,7 @@ export async function runRunner(opts = {}) {
         credentialsStored: false,
       } : null,
       checks,
+      workflow: workflowSummary,
     },
   } : null;
 
@@ -374,6 +429,9 @@ export async function runRunner(opts = {}) {
           `authA=[${plan.advanced.authAHeaderNames.join(",")}] authB=[${plan.advanced.authBHeaderNames.join(",")}] (values memory-only, never stored)` +
           (plan.advanced.authFlow
             ? ` authFlow(login=${plan.advanced.authFlow.loginPath} accounts A=${plan.advanced.authFlow.accountsConfigured.a} B=${plan.advanced.authFlow.accountsConfigured.b} via env ${credentialEnvNames.a.user}/${credentialEnvNames.a.pass}${plan.advanced.authFlow.accountsConfigured.b ? ` + ${credentialEnvNames.b.user}/${credentialEnvNames.b.pass}` : ""}; values never shown/stored)`
+            : "") +
+          (plan.advanced.workflow
+            ? ` workflow="${plan.advanced.workflow.name}" steps=[${plan.advanced.workflow.steps.map((st) => `${st.method} ${st.path}`).join(" -> ")}] vars=[${plan.advanced.workflow.variableNames.join(",")}] (values never shown/stored)`
             : "") +
           (seedNotes.length ? `; ${seedNotes.join("; ")}` : ""));
     log(`Identification: User-Agent "${plan.identification.userAgent}"` +
@@ -439,7 +497,7 @@ export async function runRunner(opts = {}) {
       param: opts.storedParam || "comment",
       method: opts.storedXssPost ? "POST" : "GET",
     } : undefined,
-    apiOperations, canary,
+    apiOperations, canary, workflow: workflowDef,
     logoutUrl: opts.logoutUrl, protectedUrl: opts.protectedUrl,
     massAssignmentUrl: opts.massAssignmentUrl,
     resetTokenSample: env.BFC_RESET_TOKEN_SAMPLE || undefined,

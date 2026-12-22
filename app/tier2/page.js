@@ -60,6 +60,11 @@ export default function Tier2() {
   const [testPassA, setTestPassA] = useState("");
   const [testUserB, setTestUserB] = useState("");
   const [testPassB, setTestPassB] = useState("");
+  // Phase 5A workflow state. The definition may contain test-data
+  // parameter values: sent per-request, never stored server-side, and
+  // cleared from this page as soon as the run finishes.
+  const [checkWorkflow, setCheckWorkflow] = useState(false);
+  const [workflowJson, setWorkflowJson] = useState("");
   const timer = useRef(null);
   useEffect(() => () => clearInterval(timer.current), []);
 
@@ -98,6 +103,14 @@ export default function Tier2() {
     timer.current = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 500);
     const target = /^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`;
     const abs = (v) => { try { return new URL(v.trim(), target).toString(); } catch { return v.trim(); } };
+    let workflowDef;
+    if (checkWorkflow) {
+      try { workflowDef = JSON.parse(workflowJson); }
+      catch {
+        setErr("Workflow definition is not valid JSON. Fix it and retry — nothing was sent.");
+        setBusy(false); clearInterval(timer.current); return;
+      }
+    }
     const body = {
       url: target,
       ...(planner !== "default" ? { planner } : {}),
@@ -108,7 +121,7 @@ export default function Tier2() {
         storedXss: checkStoredXss, storedXssPost, domXss: checkDomXss,
         authHardening: checkAuthHardening, logoutInvalidation: checkLogout,
         apiFuzz: checkApiFuzz, massAssignmentPost: massAssignPost, blindSsrf: checkBlindSsrf,
-        authFlow: checkAuthFlow },
+        authFlow: checkAuthFlow, workflow: checkWorkflow },
       ...(checkAuthFlow ? { authFlow: {
         ...(loginPath.trim() ? { loginUrl: abs(loginPath) } : {}),
         ...(protectedPath.trim() ? { protectedUrl: abs(protectedPath) } : {}),
@@ -130,6 +143,7 @@ export default function Tier2() {
         ? { idorObjects: [{ aUrl: abs(idorAUrl), bUrl: abs(idorBUrl) }] } : {}),
       ...(checkGraphql && graphqlPath.trim() ? { graphqlUrl: abs(graphqlPath) } : {}),
       ...(checkRateLimit && rateLimitPath.trim() ? { rateLimitUrl: abs(rateLimitPath) } : {}),
+      ...(checkWorkflow ? { workflow: workflowDef } : {}),
     };
     try {
       const r = await fetch("/api/tier2", {
@@ -145,6 +159,7 @@ export default function Tier2() {
       setBusy(false); clearInterval(timer.current);
       // Credentials never linger on the page after a run.
       setTestUserA(""); setTestPassA(""); setTestUserB(""); setTestPassB("");
+      setWorkflowJson(""); // may contain test-data values; never linger
     }
   }
   return (<div>
@@ -274,6 +289,14 @@ export default function Tier2() {
               autoComplete="off" spellCheck={false} placeholder="lab password (see /lab)" /></label>
         </div>
       </div>}
+      <hr />
+      <p className="muted small"><strong>Phase 5A multi-step workflow</strong> — you designate the ordered steps (cart → details → pay → confirm shape); the engine runs the baseline flow, then adversarial variants in fresh sessions: <strong>step-skip</strong> (final step first), <strong>price/quantity tamper</strong>, <strong>step replay</strong> (consumed coupon/token step repeated), and <strong>order inversion</strong> only if you set <span className="mono">checks.orderInversion</span>. Caps: ≤8 steps, ≤30 workflow requests. POSTs happen <strong>only inside your designated workflow</strong>; denylisted path segments are refused except your exact designated step URLs; every other scope rule is re-checked per request. Cookie jars are per-scenario and memory-only; extracted/parameter/cookie values never appear in the report (names/paths/statuses only) and the JSON is cleared from this page after the run. <strong>Safe test data only</strong> — steps are state-changing by design. Variables: extract with <span className="mono">{"{\"orderId\": \"$.orderId\"}"}</span> or a regex, reuse as <span className="mono">{"{{orderId}}"}</span>.</p>
+      <p className="small"><label><input type="checkbox" checked={checkWorkflow} onChange={(e) => setCheckWorkflow(e.target.checked)} />{" "}
+        <strong>Workflow testing</strong> — baseline + skip/tamper/replay{", "}inversion where defined. Try the lab twins: paste the definition from <span className="mono">programs/workflow-lab.json</span> in the repo (vulnerable <span className="mono">/lab/checkout/*</span>; change to <span className="mono">checkout-safe</span> for the fixed twin).</label></p>
+      {checkWorkflow && <label className="small">Workflow definition JSON — never stored, cleared after the run
+        <textarea value={workflowJson} onChange={(e) => setWorkflowJson(e.target.value)} rows={10}
+          style={fieldStyle} autoComplete="off" spellCheck={false}
+          placeholder={'{"name":"Lab checkout","checks":{"orderInversion":true},"steps":[{"name":"cart","url":"/lab/checkout/cart","method":"POST","params":{"item":"lab-widget","qty":1},"expectStatus":200,"successIncludes":"\"ok\":true","extract":{"orderId":"$.orderId"}},{"name":"details","url":"/lab/checkout/details","method":"POST","params":{"coupon":"LAB10"},"consumable":true,"successIncludes":"\"ok\":true"},{"name":"pay","url":"/lab/checkout/pay","method":"POST","params":{"price":90},"tamper":true,"successIncludes":"\"ok\":true"},{"name":"confirm","url":"/lab/checkout/confirm","method":"POST","params":{"orderId":"{{orderId}}"},"successIncludes":"\"confirmed\":true"}]}'} /></label>}
     </details>
     {busy && <div className="progress" role="status"><strong>Actively checking {url}</strong>
       <div className="muted small">Crawling, then canary/differential/redirect/exposed-file probes with ≥200ms spacing. Budget ≤120 requests / ≤90s — this bar is elapsed time, not a made-up percentage.</div>
@@ -281,7 +304,7 @@ export default function Tier2() {
     {err && <div className="err" role="alert">{err}
       {reasons.length > 0 && <ul>{reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
       {reasons.length > 0 && <p>Verify ownership at <a href="/verify">/verify</a>, then retry.</p>}</div>}
-    <p className="muted small">Try it on our own verified host: <span className="mono">https://bugfinder-creed.vercel.app/lab</span> — the <a href="/lab">lab fixtures</a> are deliberately vulnerable fake pages with fixed twins, so confirmed findings there are expected and labelled. Rate limit 3 runs/hour/IP, 10-minute per-host cooldown. No JavaScript execution, no exploitation, no data extraction — ever. POSTs happen only behind separate opt-ins (GraphQL introspection query, stored-XSS form, mass-assignment probe, auth-flow form login with your test accounts).</p>
+    <p className="muted small">Try it on our own verified host: <span className="mono">https://bugfinder-creed.vercel.app/lab</span> — the <a href="/lab">lab fixtures</a> are deliberately vulnerable fake pages with fixed twins, so confirmed findings there are expected and labelled. Rate limit 3 runs/hour/IP, 10-minute per-host cooldown. No JavaScript execution, no exploitation, no data extraction — ever. POSTs happen only behind separate opt-ins (GraphQL introspection query, stored-XSS form, mass-assignment probe, auth-flow form login with your test accounts, steps inside your designated workflow).</p>
     {report && <Tier2Report report={report} />}
   </div>);
 }

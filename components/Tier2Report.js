@@ -62,8 +62,9 @@ export function Tier2Report({ report }) {
       report.advanced.corsDeep || report.advanced.rateLimit || report.advanced.seeds?.supplied ||
       report.advanced.storedXss?.length || report.advanced.domXss?.length ||
       report.advanced.authHardening || report.advanced.apiFuzz?.length ||
-      report.advanced.blindSsrf?.length || report.advanced.authFlow) ? (
-      <div className="card"><h3>Advanced checks (Phase 2B/3B/4B)</h3>
+      report.advanced.blindSsrf?.length || report.advanced.authFlow ||
+      report.advanced.workflow) ? (
+      <div className="card"><h3>Advanced checks (Phase 2B/3B/4B/5A)</h3>
         {report.advanced.seeds?.supplied ? <p className="muted small">Seeds: {report.advanced.seeds.supplied} supplied, {report.advanced.seeds.queued} queued, {report.advanced.seeds.dropped} dropped (never fetched).</p> : null}
         {(report.advanced.auth?.aHeaderNames?.length || report.advanced.auth?.bHeaderNames?.length) ?
           <p className="muted small">Test-account headers used (names only, values never stored): A [{report.advanced.auth.aHeaderNames.join(", ")}] · B [{report.advanced.auth.bHeaderNames.join(", ")}]</p> : null}
@@ -103,6 +104,22 @@ export function Tier2Report({ report }) {
             {report.advanced.authFlow.csrf.sameSite ? <> · session SameSite={report.advanced.authFlow.csrf.sameSite}</> : <> · session SameSite absent</>}
             {report.advanced.authFlow.csrf.details?.length ? <> · {report.advanced.authFlow.csrf.details.map((d) => `${d.actionPath}: ${d.verdict}`).join(", ")}</> : null}</p> : null}
           {report.advanced.authFlow.session?.concurrentSession ? <p className="muted">Concurrent sessions: {report.advanced.authFlow.session.concurrentSession}</p> : null}
+        </div> : null}
+        {report.advanced.workflow ? <div className="small">
+          <p className="muted">Workflow (Phase 5A): <strong>{report.advanced.workflow.name || "User workflow"}</strong>
+            {report.advanced.workflow.enabled === false
+              ? <> · not run ({report.advanced.workflow.reason})</>
+              : <> · {report.advanced.workflow.steps?.length} step(s) · {report.advanced.workflow.requestsUsed}/{report.advanced.workflow.requestCap} workflow request(s)
+                {" "}· verdicts: {Object.entries(report.advanced.workflow.verdicts || {}).map(([k, v]) => `${k}=${v}`).join(", ")}
+                {report.advanced.workflow.variableNames?.length
+                  ? <> · variables (names only): {report.advanced.workflow.variableNames.join(", ")}</> : null}
+                {" "}· parameter/extracted/cookie values never stored</>}</p>
+          {report.advanced.workflow.scenarios?.length ? <ul>
+            {report.advanced.workflow.scenarios.map((sc) => (
+              <li key={sc.kind}>{sc.kind} → <strong>{sc.verdict}</strong>
+                <span className="muted"> · {sc.steps.map((st) =>
+                  `${st.method} ${st.path}→${st.status ?? "—"}${st.success ? "✓" : "✗"}${st.extracted?.length ? ` [extracted: ${st.extracted.join(",")}]` : ""}${st.note ? ` (${st.note})` : ""}`).join(" · ")}</span>
+              </li>))}</ul> : null}
         </div> : null}
         {report.advanced.blindSsrf?.length ? <ul className="small">{report.advanced.blindSsrf.map((d, i) => (
           <li key={i}>Blind SSRF canary <span className="mono">{d.path}?{d.param}=</span>: target HTTP {d.targetStatus}, canary hit: <strong>{d.hit ? "YES" : "no"}</strong>{d.hitAt ? ` at ${d.hitAt}` : ""}</li>))}</ul> : null}
