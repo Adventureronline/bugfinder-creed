@@ -7,6 +7,7 @@ export default function Tier2() {
   const [err, setErr] = useState("");
   const [reasons, setReasons] = useState([]);
   const [report, setReport] = useState(null);
+  const [planner, setPlanner] = useState("default");
   const [elapsed, setElapsed] = useState(0);
   const timer = useRef(null);
   useEffect(() => () => clearInterval(timer.current), []);
@@ -18,7 +19,7 @@ export default function Tier2() {
     try {
       const r = await fetch("/api/tier2", {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ url: target }), signal: AbortSignal.timeout(125000),
+        body: JSON.stringify({ url: target, ...(planner !== "default" ? { planner } : {}) }), signal: AbortSignal.timeout(125000),
       });
       const data = await r.json().catch(() => ({}));
       if (!r.ok) { setReasons(data.reasons || []); throw new Error(data.error || `Tier 2 failed (HTTP ${r.status}).`); }
@@ -35,6 +36,13 @@ export default function Tier2() {
       <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://your-verified-host.example/lab" aria-label="Verified-host URL for Tier 2" required />
       <button disabled={busy}>{busy ? `Running… ${elapsed}s` : "Run Tier 2"}</button>
     </form>
+    <p className="muted small"><label>Planner:{" "}
+      <select value={planner} onChange={(e) => setPlanner(e.target.value)} aria-label="Tier 2 planner">
+        <option value="default">Default (eval gate decides)</option>
+        <option value="agent">Agent (adaptive expected-value ordering)</option>
+        <option value="baseline">Baseline (fixed order)</option>
+      </select></label>{" "}
+      The agent planner only chooses check order and may stop early; scope gate and budgets are identical. No LLM — see <a href="/models">/models</a> for the measured comparison.</p>
     {busy && <div className="progress" role="status"><strong>Actively checking {url}</strong>
       <div className="muted small">Crawling, then canary/differential/redirect/exposed-file probes with ≥200ms spacing. Budget ≤120 requests / ≤90s — this bar is elapsed time, not a made-up percentage.</div>
       <div className="bar"><i style={{ width: `${Math.min(96, elapsed * 1.2)}%` }} /></div></div>}

@@ -44,8 +44,9 @@ export async function POST(req) {
     return Response.json({ error: `Per-host cooldown: Tier 2 for ${decision.host} ran recently; wait 10 minutes between active runs.` }, { status: 429 });
   recent.push(now); ipHits.set(ip, recent);
   hostCooldown.set(decision.host, now);
+  const planner = ["agent", "baseline"].includes(body.planner) ? body.planner : undefined;
   try {
-    const report = await runTier2(body.url, { verification, auditFn: audit });
+    const report = await runTier2(body.url, { verification, auditFn: audit, planner });
     const saved = await saveTier2Scan(report);
     return Response.json({
       ...report,

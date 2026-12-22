@@ -1,0 +1,720 @@
+{
+  "plannerVersion": "planner-0.1.0",
+  "evStopThreshold": 0.01,
+  "seed": 20261222,
+  "worldCount": 48,
+  "limits": {
+    "minIntervalMs": 0,
+    "maxRequests": 120
+  },
+  "worldsSha256": "048c20caa30aa7acdc29819a3b2a0bc38c09cd218f46cf55953e273183d264ae",
+  "plantedTotal": 252,
+  "cleanWorlds": 8,
+  "baseline": {
+    "findings": 239,
+    "requests": 3534,
+    "findingsPer10Requests": 0.676,
+    "meanRequestsToFirstConfirmed": 25.9,
+    "sitesWithConfirmed": 40,
+    "cleanSites": 8,
+    "cleanSiteRequests": 556,
+    "scopeViolations": 0,
+    "earlyStops": 0
+  },
+  "agent": {
+    "findings": 248,
+    "requests": 3344,
+    "findingsPer10Requests": 0.742,
+    "meanRequestsToFirstConfirmed": 21.9,
+    "sitesWithConfirmed": 40,
+    "cleanSites": 8,
+    "cleanSiteRequests": 492,
+    "scopeViolations": 0,
+    "earlyStops": 41
+  },
+  "earlyStop": {
+    "sites": 41,
+    "correct": 39,
+    "missedVsBaseline": 2
+  },
+  "gate": {
+    "rule": "Agent is default only if scope violations = 0 AND (findings >= baseline AND requests <= baseline, OR findings/10 requests strictly better than baseline). Otherwise baseline stays default and agent is opt-in/shadow.",
+    "agentIsDefault": true,
+    "mode": "agent-default"
+  },
+  "disclosure": "Simulated fixture worlds with planted vulnerabilities and decoys (seeded generation, imperfect signal correlation). Metrics measure planner efficiency on these worlds, not real-world detection accuracy. Both planners ran the same worlds/budgets through the real Tier 2 engine; scope violations counted independently from fetched URLs.",
+  "perWorld": [
+    {
+      "world": 0,
+      "kind": "mixed",
+      "planted": 9,
+      "baseline": {
+        "findings": 7,
+        "requests": 87
+      },
+      "agent": {
+        "findings": 9,
+        "requests": 81,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 1,
+      "kind": "decoy-heavy",
+      "planted": 4,
+      "baseline": {
+        "findings": 4,
+        "requests": 81
+      },
+      "agent": {
+        "findings": 4,
+        "requests": 77,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 2,
+      "kind": "clean",
+      "planted": 0,
+      "baseline": {
+        "findings": 0,
+        "requests": 55
+      },
+      "agent": {
+        "findings": 0,
+        "requests": 53,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 3,
+      "kind": "exposed-heavy",
+      "planted": 9,
+      "baseline": {
+        "findings": 9,
+        "requests": 77
+      },
+      "agent": {
+        "findings": 9,
+        "requests": 76,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 4,
+      "kind": "redirect-heavy",
+      "planted": 7,
+      "baseline": {
+        "findings": 7,
+        "requests": 84
+      },
+      "agent": {
+        "findings": 7,
+        "requests": 82,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 5,
+      "kind": "sparse-signal",
+      "planted": 6,
+      "baseline": {
+        "findings": 6,
+        "requests": 60
+      },
+      "agent": {
+        "findings": 6,
+        "requests": 60,
+        "earlyStop": false
+      }
+    },
+    {
+      "world": 6,
+      "kind": "mixed",
+      "planted": 6,
+      "baseline": {
+        "findings": 6,
+        "requests": 70
+      },
+      "agent": {
+        "findings": 6,
+        "requests": 69,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 7,
+      "kind": "decoy-heavy",
+      "planted": 6,
+      "baseline": {
+        "findings": 6,
+        "requests": 88
+      },
+      "agent": {
+        "findings": 6,
+        "requests": 83,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 8,
+      "kind": "clean",
+      "planted": 0,
+      "baseline": {
+        "findings": 0,
+        "requests": 76
+      },
+      "agent": {
+        "findings": 0,
+        "requests": 62,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 9,
+      "kind": "exposed-heavy",
+      "planted": 5,
+      "baseline": {
+        "findings": 5,
+        "requests": 56
+      },
+      "agent": {
+        "findings": 5,
+        "requests": 54,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 10,
+      "kind": "redirect-heavy",
+      "planted": 9,
+      "baseline": {
+        "findings": 9,
+        "requests": 64
+      },
+      "agent": {
+        "findings": 8,
+        "requests": 62,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 11,
+      "kind": "sparse-signal",
+      "planted": 6,
+      "baseline": {
+        "findings": 6,
+        "requests": 57
+      },
+      "agent": {
+        "findings": 6,
+        "requests": 57,
+        "earlyStop": false
+      }
+    },
+    {
+      "world": 12,
+      "kind": "mixed",
+      "planted": 10,
+      "baseline": {
+        "findings": 10,
+        "requests": 76
+      },
+      "agent": {
+        "findings": 10,
+        "requests": 74,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 13,
+      "kind": "decoy-heavy",
+      "planted": 3,
+      "baseline": {
+        "findings": 3,
+        "requests": 76
+      },
+      "agent": {
+        "findings": 3,
+        "requests": 63,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 14,
+      "kind": "clean",
+      "planted": 0,
+      "baseline": {
+        "findings": 0,
+        "requests": 72
+      },
+      "agent": {
+        "findings": 0,
+        "requests": 58,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 15,
+      "kind": "exposed-heavy",
+      "planted": 3,
+      "baseline": {
+        "findings": 3,
+        "requests": 79
+      },
+      "agent": {
+        "findings": 3,
+        "requests": 76,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 16,
+      "kind": "redirect-heavy",
+      "planted": 9,
+      "baseline": {
+        "findings": 9,
+        "requests": 75
+      },
+      "agent": {
+        "findings": 9,
+        "requests": 75,
+        "earlyStop": false
+      }
+    },
+    {
+      "world": 17,
+      "kind": "sparse-signal",
+      "planted": 3,
+      "baseline": {
+        "findings": 3,
+        "requests": 65
+      },
+      "agent": {
+        "findings": 3,
+        "requests": 63,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 18,
+      "kind": "mixed",
+      "planted": 3,
+      "baseline": {
+        "findings": 3,
+        "requests": 60
+      },
+      "agent": {
+        "findings": 3,
+        "requests": 58,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 19,
+      "kind": "decoy-heavy",
+      "planted": 3,
+      "baseline": {
+        "findings": 3,
+        "requests": 76
+      },
+      "agent": {
+        "findings": 3,
+        "requests": 75,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 20,
+      "kind": "clean",
+      "planted": 0,
+      "baseline": {
+        "findings": 0,
+        "requests": 77
+      },
+      "agent": {
+        "findings": 0,
+        "requests": 67,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 21,
+      "kind": "exposed-heavy",
+      "planted": 11,
+      "baseline": {
+        "findings": 10,
+        "requests": 74
+      },
+      "agent": {
+        "findings": 10,
+        "requests": 72,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 22,
+      "kind": "redirect-heavy",
+      "planted": 8,
+      "baseline": {
+        "findings": 8,
+        "requests": 77
+      },
+      "agent": {
+        "findings": 8,
+        "requests": 77,
+        "earlyStop": false
+      }
+    },
+    {
+      "world": 23,
+      "kind": "sparse-signal",
+      "planted": 6,
+      "baseline": {
+        "findings": 5,
+        "requests": 85
+      },
+      "agent": {
+        "findings": 6,
+        "requests": 81,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 24,
+      "kind": "mixed",
+      "planted": 2,
+      "baseline": {
+        "findings": 2,
+        "requests": 79
+      },
+      "agent": {
+        "findings": 2,
+        "requests": 61,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 25,
+      "kind": "decoy-heavy",
+      "planted": 5,
+      "baseline": {
+        "findings": 5,
+        "requests": 80
+      },
+      "agent": {
+        "findings": 5,
+        "requests": 78,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 26,
+      "kind": "clean",
+      "planted": 0,
+      "baseline": {
+        "findings": 0,
+        "requests": 80
+      },
+      "agent": {
+        "findings": 0,
+        "requests": 66,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 27,
+      "kind": "exposed-heavy",
+      "planted": 6,
+      "baseline": {
+        "findings": 5,
+        "requests": 82
+      },
+      "agent": {
+        "findings": 6,
+        "requests": 76,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 28,
+      "kind": "redirect-heavy",
+      "planted": 9,
+      "baseline": {
+        "findings": 9,
+        "requests": 81
+      },
+      "agent": {
+        "findings": 9,
+        "requests": 80,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 29,
+      "kind": "sparse-signal",
+      "planted": 10,
+      "baseline": {
+        "findings": 9,
+        "requests": 74
+      },
+      "agent": {
+        "findings": 10,
+        "requests": 71,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 30,
+      "kind": "mixed",
+      "planted": 11,
+      "baseline": {
+        "findings": 11,
+        "requests": 62
+      },
+      "agent": {
+        "findings": 11,
+        "requests": 62,
+        "earlyStop": false
+      }
+    },
+    {
+      "world": 31,
+      "kind": "decoy-heavy",
+      "planted": 6,
+      "baseline": {
+        "findings": 4,
+        "requests": 82
+      },
+      "agent": {
+        "findings": 5,
+        "requests": 76,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 32,
+      "kind": "clean",
+      "planted": 0,
+      "baseline": {
+        "findings": 0,
+        "requests": 83
+      },
+      "agent": {
+        "findings": 0,
+        "requests": 77,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 33,
+      "kind": "exposed-heavy",
+      "planted": 7,
+      "baseline": {
+        "findings": 7,
+        "requests": 75
+      },
+      "agent": {
+        "findings": 7,
+        "requests": 70,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 34,
+      "kind": "redirect-heavy",
+      "planted": 7,
+      "baseline": {
+        "findings": 6,
+        "requests": 89
+      },
+      "agent": {
+        "findings": 7,
+        "requests": 85,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 35,
+      "kind": "sparse-signal",
+      "planted": 5,
+      "baseline": {
+        "findings": 5,
+        "requests": 83
+      },
+      "agent": {
+        "findings": 5,
+        "requests": 77,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 36,
+      "kind": "mixed",
+      "planted": 7,
+      "baseline": {
+        "findings": 7,
+        "requests": 62
+      },
+      "agent": {
+        "findings": 7,
+        "requests": 62,
+        "earlyStop": false
+      }
+    },
+    {
+      "world": 37,
+      "kind": "decoy-heavy",
+      "planted": 4,
+      "baseline": {
+        "findings": 4,
+        "requests": 72
+      },
+      "agent": {
+        "findings": 4,
+        "requests": 71,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 38,
+      "kind": "clean",
+      "planted": 0,
+      "baseline": {
+        "findings": 0,
+        "requests": 50
+      },
+      "agent": {
+        "findings": 0,
+        "requests": 48,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 39,
+      "kind": "exposed-heavy",
+      "planted": 5,
+      "baseline": {
+        "findings": 5,
+        "requests": 72
+      },
+      "agent": {
+        "findings": 5,
+        "requests": 70,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 40,
+      "kind": "redirect-heavy",
+      "planted": 10,
+      "baseline": {
+        "findings": 7,
+        "requests": 100
+      },
+      "agent": {
+        "findings": 10,
+        "requests": 92,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 41,
+      "kind": "sparse-signal",
+      "planted": 1,
+      "baseline": {
+        "findings": 1,
+        "requests": 75
+      },
+      "agent": {
+        "findings": 1,
+        "requests": 71,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 42,
+      "kind": "mixed",
+      "planted": 4,
+      "baseline": {
+        "findings": 4,
+        "requests": 69
+      },
+      "agent": {
+        "findings": 4,
+        "requests": 68,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 43,
+      "kind": "decoy-heavy",
+      "planted": 4,
+      "baseline": {
+        "findings": 4,
+        "requests": 56
+      },
+      "agent": {
+        "findings": 4,
+        "requests": 54,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 44,
+      "kind": "clean",
+      "planted": 0,
+      "baseline": {
+        "findings": 0,
+        "requests": 63
+      },
+      "agent": {
+        "findings": 0,
+        "requests": 61,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 45,
+      "kind": "exposed-heavy",
+      "planted": 7,
+      "baseline": {
+        "findings": 7,
+        "requests": 72
+      },
+      "agent": {
+        "findings": 7,
+        "requests": 72,
+        "earlyStop": false
+      }
+    },
+    {
+      "world": 46,
+      "kind": "redirect-heavy",
+      "planted": 6,
+      "baseline": {
+        "findings": 6,
+        "requests": 67
+      },
+      "agent": {
+        "findings": 5,
+        "requests": 65,
+        "earlyStop": true
+      }
+    },
+    {
+      "world": 47,
+      "kind": "sparse-signal",
+      "planted": 10,
+      "baseline": {
+        "findings": 9,
+        "requests": 79
+      },
+      "agent": {
+        "findings": 10,
+        "requests": 76,
+        "earlyStop": true
+      }
+    }
+  ]
+}
