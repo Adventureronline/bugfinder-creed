@@ -36,6 +36,7 @@ import { parseOpenApi } from "../lib/openapi.js";
 import { parseAuthHeaders } from "../lib/auth-headers.js";
 import { credentialsFromEnv, AUTH_FLOW_CREDENTIAL_ENV } from "../lib/auth-flow.js";
 import { validateWorkflowDefinition } from "../lib/workflow.js";
+import { validateRaceConfig } from "../lib/race.js";
 import { runDomExec } from "./dom-runner.mjs";
 import { sourcesFromReport, DOM_EXEC_HONESTY } from "../lib/dom-exec.js";
 
@@ -46,7 +47,8 @@ export function parseArgs(argv) {
     authAHeaders: [], authBHeaders: [], graphql: false, corsDeep: false, rateLimit: false,
     storedXss: false, storedXssPost: false, domXss: false, authHardening: false,
     logoutInvalidation: false, apiFuzz: false, massAssignmentPost: false, blindSsrf: false, domExec: false,
-    authFlow: false, workflow: undefined };
+    authFlow: false, workflow: undefined,
+    raceParams: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--program") args.program = argv[++i];
@@ -86,6 +88,14 @@ export function parseArgs(argv) {
     else if (a === "--test-user-b-env") args.testUserBEnv = argv[++i];
     else if (a === "--test-pass-b-env") args.testPassBEnv = argv[++i];
     else if (a === "--workflow") args.workflow = argv[++i];
+    else if (a === "--race-url") args.raceUrl = argv[++i];
+    else if (a === "--race-expected") args.raceExpected = argv[++i];
+    else if (a === "--race-count") args.raceCount = argv[++i];
+    else if (a === "--race-bursts") args.raceBursts = argv[++i];
+    else if (a === "--race-method") args.raceMethod = argv[++i];
+    else if (a === "--race-variant") args.raceVariant = argv[++i];
+    else if (a === "--race-param") args.raceParams.push(argv[++i]);
+    else if (a === "--race-success-includes") args.raceSuccessIncludes = argv[++i];
     else if (a === "--blind-ssrf") args.blindSsrf = true;
     else if (a === "--canary-base") { args.blindSsrf = true; args.canaryBase = argv[++i]; }
     else if (a === "--nuclei") args.nuclei = true;
@@ -169,6 +179,26 @@ Options:
                             except the exact designated step URLs. Safe test
                             data only; parameter/extracted/cookie values
                             never written to outputs (names/paths/statuses).
+  --race-url <url> --race-expected <n> [--race-count 10] [--race-bursts 1]
+                            Race-condition burst (Phase 5B, opt-in): fire
+                            --race-count (2-20, default 10) identical
+                            parallel requests at ONE user-designated
+                            endpoint (<=2 bursts, no retries) with
+                            Account A auth, and flag a probable race
+                            (CWE-362) if successes exceed --race-expected
+                            (how many times it may legitimately succeed
+                            in total, e.g. 1 for a single-use coupon).
+                            --race-method GET|POST (default POST),
+                            --race-variant single-use|limit-overrun,
+                            --race-param name=value (repeatable; test
+                            data only — values never written to plan/
+                            logs/outputs), --race-success-includes <text>
+                            success marker. SAFE TEST DATA ONLY: use a
+                            test coupon/account you can afford to
+                            consume; a won race consumes it repeatedly.
+                            Lab: --race-url .../lab/redeem
+                            --race-expected 1 --race-param coupon=LABRACE
+                            --race-param runId=<fresh-value>
   --blind-ssrf --canary-base https://bugfinder-creed.vercel.app
                             Inject signed canary URLs into URL-like params;
                             tokens minted/polled via the canary deployment
@@ -267,6 +297,7 @@ export async function runRunner(opts = {}) {
     blindSsrf: opts.blindSsrf === true, domExec: opts.domExec === true,
     authFlow: opts.authFlow === true,
     workflow: Boolean(opts.workflow || opts.workflowData !== undefined),
+    race: Boolean(opts.raceUrl || opts.raceData !== undefined),
   };
   // Phase 4B credentials: env only. Flags reference env var NAMES,
   // never values, so secrets stay out of shell history/process lists.
@@ -362,6 +393,61 @@ export async function runRunner(opts = {}) {
     }
   }
 
+  // --- Phase 5B race config (user-designated endpoint) ---
+  let raceDef;
+  let raceSummary = null;
+  if (checks.race) {
+    let rawRace = opts.raceData;
+    if (rawRace === undefined) {
+      const params = {};
+      for (const line of opts.raceParams || []) {
+        const eq = String(line).indexOf("=");
+        if (eq <= 0) {
+          refusals.push(`--race-param must look like name=value (got "${String(line).slice(0, 40)}").`);
+          continue;
+        }
+        params[String(line).slice(0, eq)] = String(line).slice(eq + 1);
+      }
+      rawRace = {
+        url: opts.raceUrl,
+        method: opts.raceMethod || "POST",
+        params,
+        expectedMaxSuccess: opts.raceExpected === undefined
+          ? undefined : Number(opts.raceExpected),
+        count: opts.raceCount === undefined ? undefined : Number(opts.raceCount),
+        bursts: opts.raceBursts === undefined ? undefined : Number(opts.raceBursts),
+        variant: opts.raceVariant,
+        successIncludes: opts.raceSuccessIncludes,
+      };
+    }
+    const validated = validateRaceConfig(rawRace,
+      { baseUrl: opts.target || undefined });
+    if (!validated.ok)
+      refusals.push(...validated.errors.map((e) => `Race config invalid: ${e}`));
+    else {
+      raceDef = rawRace;
+      raceSummary = {
+        method: validated.race.method,
+        path: validated.race.path,
+        paramNames: validated.race.paramNames,
+        expectedMaxSuccess: validated.race.expectedMaxSuccess,
+        count: validated.race.count,
+        bursts: validated.race.bursts,
+        variant: validated.race.variant,
+        valuesStored: false,
+      };
+      // Designated-endpoint scope pre-check (dry-run included): a
+      // denylisted segment is the documented exact-URL exception;
+      // anything else outside program scope refuses the run.
+      if (program) {
+        const d = decideProgramScope(validated.race.url, program);
+        if (!d.allowed &&
+            !(d.reasons.length === 1 && /denylisted/.test(d.reasons[0])))
+          refusals.push(`Race endpoint (${validated.race.path}) is outside program scope: ${d.reasons.join(" ")}`);
+      }
+    }
+  }
+
   // --- gates that apply even to dry-run ---
   let decision = null;
   if (program && opts.target) {
@@ -413,6 +499,7 @@ export async function runRunner(opts = {}) {
       } : null,
       checks,
       workflow: workflowSummary,
+      race: raceSummary,
     },
   } : null;
 
@@ -432,6 +519,9 @@ export async function runRunner(opts = {}) {
             : "") +
           (plan.advanced.workflow
             ? ` workflow="${plan.advanced.workflow.name}" steps=[${plan.advanced.workflow.steps.map((st) => `${st.method} ${st.path}`).join(" -> ")}] vars=[${plan.advanced.workflow.variableNames.join(",")}] (values never shown/stored)`
+            : "") +
+          (plan.advanced.race
+            ? ` race=${plan.advanced.race.method} ${plan.advanced.race.path} count=${plan.advanced.race.count}x${plan.advanced.race.bursts} expectedMaxSuccess=${plan.advanced.race.expectedMaxSuccess} params=[${plan.advanced.race.paramNames.join(",")}] (values never shown/stored; safe test data only)`
             : "") +
           (seedNotes.length ? `; ${seedNotes.join("; ")}` : ""));
     log(`Identification: User-Agent "${plan.identification.userAgent}"` +
@@ -497,7 +587,7 @@ export async function runRunner(opts = {}) {
       param: opts.storedParam || "comment",
       method: opts.storedXssPost ? "POST" : "GET",
     } : undefined,
-    apiOperations, canary, workflow: workflowDef,
+    apiOperations, canary, workflow: workflowDef, race: raceDef,
     logoutUrl: opts.logoutUrl, protectedUrl: opts.protectedUrl,
     massAssignmentUrl: opts.massAssignmentUrl,
     resetTokenSample: env.BFC_RESET_TOKEN_SAMPLE || undefined,

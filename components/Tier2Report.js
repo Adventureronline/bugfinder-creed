@@ -63,8 +63,8 @@ export function Tier2Report({ report }) {
       report.advanced.storedXss?.length || report.advanced.domXss?.length ||
       report.advanced.authHardening || report.advanced.apiFuzz?.length ||
       report.advanced.blindSsrf?.length || report.advanced.authFlow ||
-      report.advanced.workflow) ? (
-      <div className="card"><h3>Advanced checks (Phase 2B/3B/4B/5A)</h3>
+      report.advanced.workflow || report.advanced.race) ? (
+      <div className="card"><h3>Advanced checks (Phase 2B/3B/4B/5A/5B)</h3>
         {report.advanced.seeds?.supplied ? <p className="muted small">Seeds: {report.advanced.seeds.supplied} supplied, {report.advanced.seeds.queued} queued, {report.advanced.seeds.dropped} dropped (never fetched).</p> : null}
         {(report.advanced.auth?.aHeaderNames?.length || report.advanced.auth?.bHeaderNames?.length) ?
           <p className="muted small">Test-account headers used (names only, values never stored): A [{report.advanced.auth.aHeaderNames.join(", ")}] · B [{report.advanced.auth.bHeaderNames.join(", ")}]</p> : null}
@@ -119,6 +119,26 @@ export function Tier2Report({ report }) {
               <li key={sc.kind}>{sc.kind} → <strong>{sc.verdict}</strong>
                 <span className="muted"> · {sc.steps.map((st) =>
                   `${st.method} ${st.path}→${st.status ?? "—"}${st.success ? "✓" : "✗"}${st.extracted?.length ? ` [extracted: ${st.extracted.join(",")}]` : ""}${st.note ? ` (${st.note})` : ""}`).join(" · ")}</span>
+              </li>))}</ul> : null}
+        </div> : null}
+        {report.advanced.race ? <div className="small">
+          <p className="muted">Race condition (Phase 5B):{" "}
+            {report.advanced.race.enabled === false
+              ? <>not run ({report.advanced.race.reason})</>
+              : <><span className="mono">{report.advanced.race.method} {report.advanced.race.path}</span>
+                {" "}· {report.advanced.race.requestsUsed} parallel request(s)
+                ({report.advanced.race.countPerBurst}/burst × {report.advanced.race.burstsRun} burst(s))
+                {" "}· <strong>{report.advanced.race.successes} success(es)</strong> vs stated limit {report.advanced.race.expectedMaxSuccess}
+                {" "}· {report.advanced.race.failures} rejected · {report.advanced.race.serverErrors} server error(s)
+                {" "}→ <strong>{report.advanced.race.verdict}</strong>
+                {report.advanced.race.paramNames?.length
+                  ? <> · params (names only): {report.advanced.race.paramNames.join(", ")}</> : null}
+                {" "}· parameter/auth values never stored</>}</p>
+          {report.advanced.race.bursts?.length ? <ul>
+            {report.advanced.race.bursts.map((b) => (
+              <li key={b.burst}>burst {b.burst}: {b.successes} success / {b.failures} rejected / {b.serverErrors} server error(s)
+                <span className="muted"> · statuses {Object.entries(b.statusDistribution).map(([st, n]) => `${st}×${n}`).join(", ")}
+                {" "}· release spread {b.timing.releaseSpreadMs}ms · median {b.timing.medianMs}ms · burst {b.timing.burstDurationMs}ms</span>
               </li>))}</ul> : null}
         </div> : null}
         {report.advanced.blindSsrf?.length ? <ul className="small">{report.advanced.blindSsrf.map((d, i) => (

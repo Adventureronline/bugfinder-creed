@@ -3725,3 +3725,303 @@ test("5A lab routes: checkout twins enforce/reject as labelled", async () => {
   const badPrice = await post(checkoutSafe, "pay", "price=0.01", cookie);
   assert.equal(badPrice.status, 400); // server-side total enforced
 });
+
+// --- Phase 5B race-condition checks ---
+import {
+  validateRaceConfig, classifyRaceResponse, raceDecision, runRace,
+  MAX_RACE_COUNT, MAX_RACE_BURSTS, DEFAULT_RACE_COUNT,
+} from "../lib/race.js";
+import { handleLabRedeem, LAB_RACE_COUPON } from "../lib/lab-redeem.js";
+
+const RACE_SECRET = "race-runid-secret-9f27";
+function mockRedeemFetcher({ safe = false, storm = false } = {}) {
+  const calls = [];
+  const fetcher = async (url, opts = {}) => {
+    const u = new URL(url);
+    calls.push({ method: opts.method || "GET", path: u.pathname, headers: opts.headers || {} });
+    if (u.pathname.startsWith("/lab/redeem")) {
+      if (storm) return { status: 500, headers: new Headers(), body: "boom",
+        size: 4, contentType: "text/plain" };
+      const res = await handleLabRedeem(
+        new Request(url, { method: opts.method || "GET",
+          headers: opts.headers, body: opts.body }), { safe });
+      const body = await res.text();
+      return { status: res.status, headers: res.headers, body,
+        size: body.length, contentType: "application/json" };
+    }
+    const body = "<html><body>Lab index</body></html>";
+    return { status: u.pathname === "/lab" ? 200 : 404,
+      headers: new Headers({ "content-type": "text/html" }), body,
+      size: body.length, contentType: "text/html" };
+  };
+  return { fetcher, calls };
+}
+const raceCfg = (safe, runId) => ({
+  url: `https://lab.example.com/lab/redeem${safe ? "-safe" : ""}`,
+  method: "POST",
+  params: { coupon: LAB_RACE_COUPON, runId },
+  expectedMaxSuccess: 1, count: 10,
+});
+
+test("5B validation: caps, expected logic, credential params refused", () => {
+  assert.equal(MAX_RACE_COUNT, 20);
+  assert.equal(MAX_RACE_BURSTS, 2);
+  assert.equal(DEFAULT_RACE_COUNT, 10);
+  const ok = validateRaceConfig(raceCfg(false, "x"));
+  assert.equal(ok.ok, true, JSON.stringify(ok.errors));
+  assert.equal(ok.race.path, "/lab/redeem");
+  assert.deepEqual(ok.race.paramNames, ["coupon", "runId"]);
+  // Relative URL resolved against target; defaults applied.
+  const rel = validateRaceConfig(
+    { url: "/lab/redeem", expectedMaxSuccess: 1 },
+    { baseUrl: "https://lab.example.com/lab" });
+  assert.equal(rel.ok, true);
+  assert.equal(rel.race.url, "https://lab.example.com/lab/redeem");
+  assert.equal(rel.race.count, 10);
+  assert.equal(rel.race.method, "POST");
+  // Invalid shapes.
+  assert.equal(validateRaceConfig({ expectedMaxSuccess: 1 }).ok, false);
+  assert.equal(validateRaceConfig({ url: "https://lab.example.com/x" }).ok, false,
+    "expectedMaxSuccess is required");
+  assert.equal(validateRaceConfig({ url: "https://lab.example.com/x",
+    expectedMaxSuccess: 10, count: 10 }).ok, false,
+    "expected must be below burst size");
+  assert.equal(validateRaceConfig({ url: "https://lab.example.com/x",
+    expectedMaxSuccess: 1, count: 21 }).ok, false);
+  assert.equal(validateRaceConfig({ url: "https://lab.example.com/x",
+    expectedMaxSuccess: 1, count: 1 }).ok, false);
+  assert.equal(validateRaceConfig({ url: "https://lab.example.com/x",
+    expectedMaxSuccess: 1, bursts: 3 }).ok, false);
+  assert.equal(validateRaceConfig({ url: "https://lab.example.com/x",
+    method: "DELETE", expectedMaxSuccess: 1 }).ok, false);
+  assert.equal(validateRaceConfig({ url: "https://user:pass@lab.example.com/x",
+    expectedMaxSuccess: 1 }).ok, false);
+  const cred = validateRaceConfig({ url: "https://lab.example.com/x",
+    expectedMaxSuccess: 1, params: { password: "hunter2" } });
+  assert.equal(cred.ok, false);
+  assert.match(cred.errors.join(" "), /credential-like/);
+  assert.equal(validateRaceConfig("{not json").ok, false);
+});
+
+test("5B decision: probable/clean/inconclusive + response classification", () => {
+  assert.equal(raceDecision({ successes: 7, failures: 3, serverErrors: 0,
+    expectedMaxSuccess: 1 }).verdict, "probable");
+  assert.equal(raceDecision({ successes: 1, failures: 9, serverErrors: 0,
+    expectedMaxSuccess: 1 }).verdict, "clean");
+  assert.equal(raceDecision({ successes: 0, failures: 10, serverErrors: 0,
+    expectedMaxSuccess: 1 }).verdict, "inconclusive",
+    "all-rejected is never clean");
+  assert.equal(raceDecision({ successes: 3, failures: 0, serverErrors: 7,
+    expectedMaxSuccess: 1 }).verdict, "inconclusive", "5xx storm wins");
+  assert.equal(raceDecision({ successes: 5, failures: 5, serverErrors: 0,
+    expectedMaxSuccess: 5 }).verdict, "clean", "limit-overrun at ceiling");
+  assert.equal(classifyRaceResponse({ status: 200, body: '{"ok":true}' }), "success");
+  assert.equal(classifyRaceResponse({ status: 200, body: '{"ok":false}' }), "failure");
+  assert.equal(classifyRaceResponse({ status: 409, body: "{}" }), "failure");
+  assert.equal(classifyRaceResponse({ status: 500, body: "" }), "server-error");
+  assert.equal(classifyRaceResponse({ error: true, status: 0 }), "server-error");
+  assert.equal(classifyRaceResponse({ status: 200, body: "done" },
+    { successIncludes: "done" }), "success");
+  assert.equal(classifyRaceResponse({ status: 200, body: "already used" },
+    { successIncludes: "done", failureIncludes: "already" }), "failure");
+});
+
+test("5B burst: mock parallel handler vuln overruns, safe exactly one", async () => {
+  for (const safe of [false, true]) {
+    const runId = `${RACE_SECRET}-${safe}-${Date.now()}`;
+    const race = validateRaceConfig(raceCfg(safe, runId)).race;
+    const send = async () => {
+      const res = await handleLabRedeem(new Request(race.url, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams(race.params).toString(),
+      }), { safe });
+      return { status: res.status, body: await res.text() };
+    };
+    const result = await runRace({ race, send });
+    if (!safe) {
+      assert.equal(result.verdict, "probable");
+      assert.ok(result.successes > 1, `vuln successes=${result.successes}`);
+      assert.equal(result.outcome, "finding");
+    } else {
+      assert.equal(result.verdict, "clean");
+      assert.equal(result.successes, 1);
+      assert.equal(result.failures, 9);
+    }
+    assert.equal(result.requestsUsed, 10);
+    assert.equal(result.burstSummaries.length, 1);
+    assert.ok(result.burstSummaries[0].timing.burstDurationMs >= 0);
+    assert.ok(!JSON.stringify(result.advanced).includes(RACE_SECRET),
+      "param values never in advanced summary");
+  }
+});
+
+test("5B engine: vulnerable redeem probable finding, safe twin clean, values absent", async () => {
+  for (const safe of [false, true]) {
+    const { fetcher, calls } = mockRedeemFetcher({ safe });
+    const audits = [];
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      authA: { "x-lab-user": "alice" },
+      auditFn: async (host, action, detail) => audits.push(`${action} ${detail}`),
+      checks: { race: true },
+      race: raceCfg(safe, `${RACE_SECRET}-${safe}-${Date.now()}`),
+    });
+    const raceCalls = calls.filter((c) => c.path.startsWith("/lab/redeem"));
+    assert.equal(raceCalls.length, 10, "one burst of 10 identical requests");
+    assert.ok(raceCalls.every((c) => c.method === "POST"));
+    assert.ok(raceCalls.every((c) => c.headers["x-lab-user"] === "alice"),
+      "Account A auth rides the burst");
+    const adv = report.advanced.race;
+    assert.equal(adv.enabled, true);
+    assert.equal(adv.requestsUsed, 10);
+    assert.equal(adv.expectedMaxSuccess, 1);
+    const finding = report.findings.find((f) => f.checkId === "tier2.race.condition");
+    if (!safe) {
+      assert.ok(finding, "probable race finding expected");
+      assert.equal(finding.confidence, "probable");
+      assert.equal(finding.cwe, "CWE-362");
+      assert.ok(finding.cvss?.vector?.startsWith("CVSS:3.1/"));
+      assert.ok(adv.successes > 1);
+      assert.equal(adv.verdict, "probable");
+    } else {
+      assert.equal(finding, undefined);
+      assert.equal(adv.successes, 1);
+      assert.equal(adv.verdict, "clean");
+      assert.ok(report.negatives.some((n) => n.includes("Race condition")));
+    }
+    const serialized = JSON.stringify(report) + audits.join("\n");
+    assert.ok(!serialized.includes(RACE_SECRET), "param values never reported");
+    assert.ok(!serialized.includes(LAB_RACE_COUPON), "coupon value never reported");
+  }
+});
+
+test("5B gates: default off zero race requests, scope denial zero, 5xx storm stops", async () => {
+  // Default off even with config supplied.
+  {
+    const { fetcher, calls } = mockRedeemFetcher();
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      race: raceCfg(false, `${RACE_SECRET}-off-${Date.now()}`),
+    });
+    assert.equal(report.advanced.race, null);
+    assert.equal(calls.filter((c) => c.path.startsWith("/lab/redeem")).length, 0);
+  }
+  // Off-host designated endpoint: scope denial, zero race requests.
+  {
+    const { fetcher, calls } = mockRedeemFetcher();
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      checks: { race: true },
+      race: { ...raceCfg(false, "x"), url: "https://other.example.net/lab/redeem" },
+    });
+    assert.equal(report.advanced.race.reason, "scope-denied");
+    assert.equal(calls.filter((c) => c.path.startsWith("/lab/redeem")).length, 0);
+    assert.ok(!report.findings.some((f) => f.checkId === "tier2.race.condition"));
+  }
+  // 5xx storm: second burst never fires, verdict inconclusive.
+  {
+    const { fetcher, calls } = mockRedeemFetcher({ storm: true });
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      checks: { race: true },
+      race: { ...raceCfg(false, "storm"), bursts: 2 },
+    });
+    assert.equal(calls.filter((c) => c.path.startsWith("/lab/redeem")).length, 10,
+      "storm stops further bursts");
+    assert.equal(report.advanced.race.verdict, "inconclusive");
+    assert.equal(report.advanced.race.stoppedReason, "5xx-storm");
+    assert.equal(report.advanced.race.burstsRun, 1);
+  }
+});
+
+test("5B runner: --race flags dry-run zero fetches, confirmed outputs value-free", async () => {
+  const parsed = parseArgs(["--program", "p.json", "--target", "https://x.example/",
+    "--race-url", "https://x.example/lab/redeem", "--race-expected", "1",
+    "--race-count", "10", "--race-param", "coupon=LABRACE",
+    "--race-param", `runId=${RACE_SECRET}`]);
+  assert.equal(parsed.raceUrl, "https://x.example/lab/redeem");
+  assert.equal(parsed.raceExpected, "1");
+  assert.deepEqual(parsed.raceParams, ["coupon=LABRACE", `runId=${RACE_SECRET}`]);
+  const logs = [];
+  let fetched = 0;
+  const dry = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    raceUrl: "https://lab.example.com/lab/redeem", raceExpected: "1",
+    raceCount: "10",
+    raceParams: [`coupon=${LAB_RACE_COUPON}`, `runId=${RACE_SECRET}-dry`],
+    fetcher: async () => { fetched++; throw new Error("must not fetch"); },
+    log: (line) => logs.push(line),
+  });
+  assert.equal(dry.ok, true, JSON.stringify(dry.refusals));
+  assert.equal(fetched, 0);
+  assert.equal(dry.plan.advanced.race.path, "/lab/redeem");
+  assert.equal(dry.plan.advanced.race.expectedMaxSuccess, 1);
+  assert.deepEqual(dry.plan.advanced.race.paramNames, ["coupon", "runId"]);
+  assert.ok(!logs.join("\n").includes(RACE_SECRET));
+  assert.ok(!JSON.stringify(dry.plan).includes(RACE_SECRET));
+  assert.ok(!JSON.stringify(dry.plan).includes(LAB_RACE_COUPON));
+  // Missing --race-expected refuses before any request.
+  const invalid = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    raceUrl: "https://lab.example.com/lab/redeem",
+    fetcher: async () => { fetched++; throw new Error("must not fetch"); },
+    log: () => {},
+  });
+  assert.equal(invalid.ok, false);
+  assert.match(invalid.refusals.join(" "), /expectedMaxSuccess/);
+  assert.equal(fetched, 0);
+  // Confirmed run against vulnerable mock.
+  const { fetcher } = mockRedeemFetcher({ safe: false });
+  const out = await mkdtemp(path.join(tmpdir(), "bfc-runner-5b-"));
+  const runLogs = [];
+  const r = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    confirm: true, authorized: true, fetcher, out,
+    raceUrl: "https://lab.example.com/lab/redeem", raceExpected: "1",
+    raceParams: [`coupon=${LAB_RACE_COUPON}`,
+      `runId=${RACE_SECRET}-run-${Date.now()}`],
+    log: (line) => runLogs.push(line),
+  });
+  assert.equal(r.ok, true, JSON.stringify(r.refusals));
+  assert.ok(r.report.findings.some((f) => f.checkId === "tier2.race.condition"));
+  assert.equal(r.report.advanced.race.verdict, "probable");
+  for (const file of Object.values(r.outputs)) {
+    const content = await readFileFs(file, "utf8");
+    assert.ok(!content.includes(RACE_SECRET), `${file} must not contain param values`);
+    assert.ok(!content.includes(LAB_RACE_COUPON), `${file} must not contain coupon value`);
+  }
+  assert.ok(!runLogs.join("\n").includes(RACE_SECRET));
+  assert.ok(!r.auditLines.join("\n").includes(RACE_SECRET));
+});
+
+test("5B lab routes: redeem twins parallel behaviour as labelled", async () => {
+  const redeem = await import("../app/lab/redeem/route.js");
+  const redeemSafe = await import("../app/lab/redeem-safe/route.js");
+  for (const [route, safe] of [[redeem, false], [redeemSafe, true]]) {
+    const runId = `route-${safe}-${Date.now()}`;
+    const post = () => route.POST(new Request(
+      `https://lab.example.com/lab/redeem${safe ? "-safe" : ""}`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ coupon: LAB_RACE_COUPON, runId }).toString(),
+      }));
+    const responses = await Promise.all(Array.from({ length: 10 }, post));
+    const ok = responses.filter((r) => r.status === 200).length;
+    if (safe) assert.equal(ok, 1);
+    else assert.ok(ok > 1, `vuln twin successes=${ok}`);
+    // Sequential replay after consumption is rejected on both twins.
+    const replay = await post();
+    assert.equal(replay.status, 409);
+  }
+  const bad = await redeem.POST(new Request("https://lab.example.com/lab/redeem", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: "coupon=NOPE&runId=x",
+  }));
+  assert.equal(bad.status, 400);
+});

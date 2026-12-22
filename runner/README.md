@@ -281,6 +281,25 @@ node runner/run.mjs --program programs/lab-local.json \
 
 Rules: caps **≤8 steps / ≤30 workflow requests**; POSTs happen **only inside your designated workflow**; denylisted path segments are refused except your exact designated step URLs, and every other scope rule (program pattern, scheme, port, private/internal, sensitive TLD) is re-checked per request — a step outside program scope refuses the run, dry-run included. The dry-run plan shows step methods/paths and variable names only. Parameter, extracted and cookie values never appear in the plan, logs, audit file or any output. **Safe test data only** — designated steps are state-changing by design, and the same automation/attestation/dual-flag gates as every real run apply.
 
+## Race-condition checks (Phase 5B, opt-in)
+
+Designate ONE endpoint and state how many times it may legitimately succeed **in total**; the runner fires identical requests in one synchronized parallel burst (Account A auth rides along) and flags a **probable** race (CWE-362) if successes exceed your stated limit.
+
+```bash
+node runner/run.mjs --program programs/lab-local.json \
+  --target https://bugfinder-creed.vercel.app/lab \
+  --race-url https://bugfinder-creed.vercel.app/lab/redeem \
+  --race-expected 1 --race-count 10 \
+  --race-param coupon=LABRACE --race-param runId=<fresh-value-every-run>
+  # dry-run: plan only (method/path/count/expected/param NAMES)
+# add --confirm --i-have-authorization for the real burst;
+# change redeem to redeem-safe for the fixed twin (exactly one success)
+```
+
+Flags: `--race-url` + `--race-expected <n>` (required pair), `--race-count` 2–20 (default 10), `--race-bursts` 1–2 (default 1, no retry loops), `--race-method GET|POST` (default POST), `--race-variant single-use|limit-overrun`, `--race-param name=value` (repeatable), `--race-success-includes <text>` success marker (else JSON `ok/success/redeemed` booleans, else bare 2xx). A 5xx storm (≥5 server/network errors in a burst) stops further bursts and the run; exceeding the limit also stops. Zero successes is **inconclusive, never clean** (already consumed / wrong auth / wrong params). The finding is probable, not confirmed — verify repeated granting in the target's own records.
+
+Rules: the endpoint must be in program scope (a denylisted segment on the exact designated URL is the documented exception; anything else outside scope refuses the run, dry-run included). Credential-like parameter names are refused. Parameter values never appear in the plan, logs, audit file or any output. **Safe test data only** — use a test coupon/account you can afford to consume; a won race consumes it repeatedly by design. Lab twins keep in-memory state keyed by `runId` (per-instance, ephemeral; on serverless hosting parallel requests may hit different instances, so hosted counts are a demonstration — local/mock behaviour is the proof).
+
 ## Outputs (local files only — never auto-submitted)
 
 Default `runner-output/<host>-<timestamp>/` (or `--out <dir>`):

@@ -65,6 +65,17 @@ export default function Tier2() {
   // cleared from this page as soon as the run finishes.
   const [checkWorkflow, setCheckWorkflow] = useState(false);
   const [workflowJson, setWorkflowJson] = useState("");
+  // Phase 5B race state. Parameter values may be a test coupon:
+  // sent per-request, never stored server-side, cleared after run.
+  const [checkRace, setCheckRace] = useState(false);
+  const [racePath, setRacePath] = useState("");
+  const [raceMethod, setRaceMethod] = useState("POST");
+  const [raceParams, setRaceParams] = useState("");
+  const [raceExpected, setRaceExpected] = useState("1");
+  const [raceCount, setRaceCount] = useState("10");
+  const [raceBursts, setRaceBursts] = useState("1");
+  const [raceVariant, setRaceVariant] = useState("single-use");
+  const [raceSuccess, setRaceSuccess] = useState("");
   const timer = useRef(null);
   useEffect(() => () => clearInterval(timer.current), []);
 
@@ -103,6 +114,14 @@ export default function Tier2() {
     timer.current = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 500);
     const target = /^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`;
     const abs = (v) => { try { return new URL(v.trim(), target).toString(); } catch { return v.trim(); } };
+    let raceParamsObj;
+    if (checkRace && raceParams.trim()) {
+      try { raceParamsObj = JSON.parse(raceParams); }
+      catch {
+        setErr("Race params are not valid JSON. Fix them and retry — nothing was sent.");
+        setBusy(false); clearInterval(timer.current); return;
+      }
+    }
     let workflowDef;
     if (checkWorkflow) {
       try { workflowDef = JSON.parse(workflowJson); }
@@ -121,7 +140,7 @@ export default function Tier2() {
         storedXss: checkStoredXss, storedXssPost, domXss: checkDomXss,
         authHardening: checkAuthHardening, logoutInvalidation: checkLogout,
         apiFuzz: checkApiFuzz, massAssignmentPost: massAssignPost, blindSsrf: checkBlindSsrf,
-        authFlow: checkAuthFlow, workflow: checkWorkflow },
+        authFlow: checkAuthFlow, workflow: checkWorkflow, race: checkRace },
       ...(checkAuthFlow ? { authFlow: {
         ...(loginPath.trim() ? { loginUrl: abs(loginPath) } : {}),
         ...(protectedPath.trim() ? { protectedUrl: abs(protectedPath) } : {}),
@@ -144,6 +163,14 @@ export default function Tier2() {
       ...(checkGraphql && graphqlPath.trim() ? { graphqlUrl: abs(graphqlPath) } : {}),
       ...(checkRateLimit && rateLimitPath.trim() ? { rateLimitUrl: abs(rateLimitPath) } : {}),
       ...(checkWorkflow ? { workflow: workflowDef } : {}),
+      ...(checkRace ? { race: {
+        url: abs(racePath.trim() || target), method: raceMethod,
+        ...(raceParamsObj ? { params: raceParamsObj } : {}),
+        expectedMaxSuccess: Number(raceExpected),
+        count: Number(raceCount), bursts: Number(raceBursts),
+        variant: raceVariant,
+        ...(raceSuccess.trim() ? { successIncludes: raceSuccess.trim() } : {}),
+      } } : {}),
     };
     try {
       const r = await fetch("/api/tier2", {
@@ -160,6 +187,7 @@ export default function Tier2() {
       // Credentials never linger on the page after a run.
       setTestUserA(""); setTestPassA(""); setTestUserB(""); setTestPassB("");
       setWorkflowJson(""); // may contain test-data values; never linger
+      setRaceParams(""); // may contain a test coupon; never linger
     }
   }
   return (<div>
@@ -297,6 +325,40 @@ export default function Tier2() {
         <textarea value={workflowJson} onChange={(e) => setWorkflowJson(e.target.value)} rows={10}
           style={fieldStyle} autoComplete="off" spellCheck={false}
           placeholder={'{"name":"Lab checkout","checks":{"orderInversion":true},"steps":[{"name":"cart","url":"/lab/checkout/cart","method":"POST","params":{"item":"lab-widget","qty":1},"expectStatus":200,"successIncludes":"\"ok\":true","extract":{"orderId":"$.orderId"}},{"name":"details","url":"/lab/checkout/details","method":"POST","params":{"coupon":"LAB10"},"consumable":true,"successIncludes":"\"ok\":true"},{"name":"pay","url":"/lab/checkout/pay","method":"POST","params":{"price":90},"tamper":true,"successIncludes":"\"ok\":true"},{"name":"confirm","url":"/lab/checkout/confirm","method":"POST","params":{"orderId":"{{orderId}}"},"successIncludes":"\"confirmed\":true"}]}'} /></label>}
+      <hr />
+      <p className="muted small"><strong>Phase 5B race condition</strong> — you designate ONE endpoint and state how many times it may legitimately succeed in total (e.g. <span className="mono">1</span> for a single-use coupon). The engine fires identical requests in one synchronized parallel burst (default 10, cap 20/burst, ≤2 bursts, no retries, redirects not followed) with Account A auth, and flags a <strong>probable</strong> race (CWE-362) if successes exceed your stated limit. <strong>Safe test data only</strong> — use a test coupon/account you can afford to consume: a successful race check consumes the resource multiple times by design. Parameter values are never stored or reported (names only) and are cleared from this page after the run. Zero successes is inconclusive (already consumed / wrong auth), never clean.</p>
+      <p className="small"><label><input type="checkbox" checked={checkRace} onChange={(e) => setCheckRace(e.target.checked)} />{" "}
+        <strong>Race-condition burst</strong> — try the lab twins: <span className="mono">POST /lab/redeem</span> (check-then-act: parallel succeeds many times) vs <span className="mono">/lab/redeem-safe</span> (atomic: exactly one), params <span className="mono">{"{\"coupon\":\"LABRACE\",\"runId\":\"use-a-fresh-value\"}"}</span>, expected <span className="mono">1</span>. Use a fresh <span className="mono">runId</span> every run. Hosted caveat: lab state is per-instance, so parallel requests landing on different serverless instances can skew counts — the runner/local proof is authoritative.</label></p>
+      {checkRace && <div>
+        <div className="grid">
+          <label className="small">Designated endpoint URL/path
+            <input value={racePath} onChange={(e) => setRacePath(e.target.value)} style={fieldStyle} placeholder="/lab/redeem" /></label>
+          <label className="small">Method
+            <select value={raceMethod} onChange={(e) => setRaceMethod(e.target.value)} style={fieldStyle} aria-label="Race method">
+              <option value="POST">POST</option>
+              <option value="GET">GET</option>
+            </select></label>
+          <label className="small">Variant
+            <select value={raceVariant} onChange={(e) => setRaceVariant(e.target.value)} style={fieldStyle} aria-label="Race variant">
+              <option value="single-use">single-use (coupon/token)</option>
+              <option value="limit-overrun">limit-overrun (quantity/balance ceiling)</option>
+            </select></label>
+        </div>
+        <label className="small">Params JSON (test data only; never stored, cleared after run)
+          <textarea value={raceParams} onChange={(e) => setRaceParams(e.target.value)} rows={2}
+            style={fieldStyle} autoComplete="off" spellCheck={false}
+            placeholder={'{"coupon":"LABRACE","runId":"change-me-fresh-value"}'} /></label>
+        <div className="grid">
+          <label className="small">Expected max successes (total)
+            <input value={raceExpected} onChange={(e) => setRaceExpected(e.target.value)} style={fieldStyle} inputMode="numeric" placeholder="1" /></label>
+          <label className="small">Parallel requests per burst (2–20)
+            <input value={raceCount} onChange={(e) => setRaceCount(e.target.value)} style={fieldStyle} inputMode="numeric" placeholder="10" /></label>
+          <label className="small">Bursts (1–2, no retries)
+            <input value={raceBursts} onChange={(e) => setRaceBursts(e.target.value)} style={fieldStyle} inputMode="numeric" placeholder="1" /></label>
+          <label className="small">Success marker in response body (optional)
+            <input value={raceSuccess} onChange={(e) => setRaceSuccess(e.target.value)} style={fieldStyle} placeholder={'"redeemed":true'} /></label>
+        </div>
+      </div>}
     </details>
     {busy && <div className="progress" role="status"><strong>Actively checking {url}</strong>
       <div className="muted small">Crawling, then canary/differential/redirect/exposed-file probes with ≥200ms spacing. Budget ≤120 requests / ≤90s — this bar is elapsed time, not a made-up percentage.</div>
@@ -304,7 +366,7 @@ export default function Tier2() {
     {err && <div className="err" role="alert">{err}
       {reasons.length > 0 && <ul>{reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
       {reasons.length > 0 && <p>Verify ownership at <a href="/verify">/verify</a>, then retry.</p>}</div>}
-    <p className="muted small">Try it on our own verified host: <span className="mono">https://bugfinder-creed.vercel.app/lab</span> — the <a href="/lab">lab fixtures</a> are deliberately vulnerable fake pages with fixed twins, so confirmed findings there are expected and labelled. Rate limit 3 runs/hour/IP, 10-minute per-host cooldown. No JavaScript execution, no exploitation, no data extraction — ever. POSTs happen only behind separate opt-ins (GraphQL introspection query, stored-XSS form, mass-assignment probe, auth-flow form login with your test accounts, steps inside your designated workflow).</p>
+    <p className="muted small">Try it on our own verified host: <span className="mono">https://bugfinder-creed.vercel.app/lab</span> — the <a href="/lab">lab fixtures</a> are deliberately vulnerable fake pages with fixed twins, so confirmed findings there are expected and labelled. Rate limit 3 runs/hour/IP, 10-minute per-host cooldown. No JavaScript execution, no exploitation, no data extraction — ever. POSTs happen only behind separate opt-ins (GraphQL introspection query, stored-XSS form, mass-assignment probe, auth-flow form login with your test accounts, steps inside your designated workflow, one designated race-endpoint burst).</p>
     {report && <Tier2Report report={report} />}
   </div>);
 }

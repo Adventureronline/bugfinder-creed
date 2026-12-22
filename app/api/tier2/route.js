@@ -6,6 +6,7 @@ import { parseAuthHeaders } from "../../../lib/auth-headers.js";
 import { apiJson, requestId, clientIp, rateLimitInfo } from "../../../lib/api-helpers.js";
 import { mintCanaryToken, hashCanaryToken, canaryConfigured } from "../../../lib/canary.js";
 import { validateWorkflowDefinition } from "../../../lib/workflow.js";
+import { validateRaceConfig } from "../../../lib/race.js";
 import { getCanaryStatus, canaryStoreConfigured } from "../../../lib/canary-store.js";
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -80,6 +81,7 @@ export async function POST(req) {
     blindSsrf: body.checks?.blindSsrf === true,
     authFlow: body.checks?.authFlow === true, // Phase 4B opt-in
     workflow: body.checks?.workflow === true, // Phase 5A opt-in
+    race: body.checks?.race === true, // Phase 5B opt-in
   };
   const idorObjects = (Array.isArray(body.idorObjects) ? body.idorObjects : []).slice(0, 10)
     .map((pair) => ({ aUrl: String(pair?.aUrl || "").slice(0, 2048), bUrl: String(pair?.bUrl || "").slice(0, 2048) }));
@@ -118,6 +120,24 @@ export async function POST(req) {
       return apiJson({ error: `Workflow definition invalid: ${validated.errors.join(" ")}` },
         { status: 400, requestId: rid, rateLimit: rl() });
     workflow = rawWorkflow;
+  }
+  // Phase 5B race: user-designated endpoint + stated expected-success
+  // limit. Validated here for a clean 400; parameter values are
+  // memory-only and never logged/persisted/echoed (names only).
+  let race;
+  if (checks.race) {
+    if (!body.race || typeof body.race !== "object")
+      return apiJson({ error: "Race check needs a designated endpoint: race {url, method, params, expectedMaxSuccess, count}." },
+        { status: 400, requestId: rid, rateLimit: rl() });
+    const size = JSON.stringify(body.race).length;
+    if (size > 10_000)
+      return apiJson({ error: "Race config is too large (cap 10000 characters)." },
+        { status: 400, requestId: rid, rateLimit: rl() });
+    const validated = validateRaceConfig(body.race, { baseUrl: body.url });
+    if (!validated.ok)
+      return apiJson({ error: `Race config invalid: ${validated.errors.join(" ")}` },
+        { status: 400, requestId: rid, rateLimit: rl() });
+    race = body.race;
   }
   const storedXss = body.storedXss && typeof body.storedXss === "object" ? {
     submitUrl: pathOpt(body.storedXss.submitUrl),
@@ -160,7 +180,7 @@ export async function POST(req) {
       // logged/audited/persisted/echoed (report carries length only).
       resetTokenSample: typeof body.resetTokenSample === "string"
         ? body.resetTokenSample.slice(0, 512) : undefined,
-      authFlow, workflow,
+      authFlow, workflow, race,
     });
     const saved = await saveTier2Scan(report);
     return apiJson({
