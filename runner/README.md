@@ -409,3 +409,26 @@ corpus, and coverage ledger. Lab proof: `--idor-a-url
 https://bugfinder-creed.vercel.app/lab/authz/1 --idor-b-url
 https://bugfinder-creed.vercel.app/lab/authz/2 --authz-matrix`
 (vulnerable) vs `/lab/authz-safe/*` (owner-only, clean).
+
+## Phase 7B: audit families
+
+`--audit7b` (passive families) or endpoint flags
+(`--audit7b-traversal-url/-param`, `-injection-url/-field`,
+`-host-url`, `-host-reset-url`, `-cache-deception-url`,
+`-oauth-url`, `-discovery-url`, `-reset-check-url`, `-mass-url`,
+`-unauth-url`, `-proto-url`, `-hpp-url/-param`, `-rate-url`) or
+`--audit7b-file <json>` for the full grouped config. One grouped
+opt-in, user-designated endpoints per family, ≤40 requests total,
+behind the same program-scope/automation/attestation gates;
+designated endpoints outside program scope refuse even dry-run.
+Canary safety: traversal targets a public-file shape/lab marker
+only, host/reset/rate-limit probes use `example.invalid`
+identities, OAuth redirects are never followed and no code is
+exchanged, the reset token sample comes from env
+`BFC_RESET_TOKEN_SAMPLE` only (never a flag, never in
+plan/audit/outputs), sensitive rate-limit is ≤10 invalid attempts
+and stops on any lockout signal. Dry-run prints families, paths
+and planned count only. Lab proof: point the flags at
+`https://bugfinder-creed.vercel.app/lab/audit7b/*` (vulnerable)
+vs `/lab/audit7b-safe/*` (clean) under a program file that allows
+that host (see `programs/lab-local.json` shape).

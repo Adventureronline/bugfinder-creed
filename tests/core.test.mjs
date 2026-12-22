@@ -5496,7 +5496,7 @@ test("7A snapshot/replay/ledger units: frozen, redacted, blind spots", async () 
     limits: { maxRequests: 120, maxDurationMs: 90000, minIntervalMs: 200,
       maxCrawlPages: 25, maxCrawlDepth: 2 },
     auth: { method: "headers", aHeaderNames: ["x-lab-user"], accounts: 0 },
-    startedAt: "2026-12-22T00:00:00Z", rulesetVersion: "tier2-0.11.0",
+    startedAt: "2026-12-22T00:00:00Z", rulesetVersion: "tier2-0.12.0",
   });
   assert.equal(snap.policyVersion, SCOPE_POLICY_VERSION);
   assert.ok(snap.snapshotHash && Object.isFrozen(snap) &&
@@ -5594,7 +5594,7 @@ test("7A engine: auth crawl + matrix vuln findings, safe clean, artefacts", asyn
       checks: { authCrawl: true, authzMatrix: true },
       idorObjects: [{ aUrl: `${base}/1`, bUrl: `${base}/2` }],
     });
-    assert.equal(report.rulesetVersion, "tier2-0.11.0");
+    assert.equal(report.rulesetVersion, "tier2-0.12.0");
     assert.equal(report.advanced.authCrawl.enabled, true);
     assert.equal(report.advanced.authzMatrix.enabled, true);
     assert.equal(report.advanced.authzMatrix.rows.length, 2);
@@ -5718,4 +5718,244 @@ test("7A runner flags + lab authz routes", async () => {
   assert.equal((await safe.GET(req(null), { params: { id: "1" } })).status, 401);
   assert.equal((await safe.GET(req("bob"), { params: { id: "1" } })).status, 403);
   assert.equal((await safe.GET(req("alice"), { params: { id: "1" } })).status, 200);
+});
+
+// --- Phase 7B audit families (missing checks from ChatGPT+Claude) ---
+import {
+  validateAudit7bConfig, runAudit7b, traversalDecision,
+  injectionDecision, oauthAnalysis, discoveryAnalysis,
+  excessiveDataFields, detectSerializedFormat, sriAnalysis,
+  frameAncestorsAnalysis, AUDIT7B_FAMILIES, MAX_AUDIT7B_REQUESTS,
+} from "../lib/audit7b.js";
+import { handleLabAudit7b } from "../lib/lab-audit7b.js";
+import { checkSri } from "../lib/checks.js";
+
+const audit7bCfg = (safe) => {
+  const base = `https://lab.example.com/lab/audit7b${safe ? "-safe" : ""}`;
+  return {
+    traversal: { url: `${base}/file`, param: "file" },
+    injection: { url: `${base}/login-json`, field: "username" },
+    hostHeader: { url: `${base}/host`, resetUrl: `${base}/reset-link` },
+    cacheDeception: { url: `${base}/account` },
+    oauth: { authorizeUrl: `${base}/oauth/authorize?response_type=code&client_id=lab` +
+        (safe ? "&state=xyz&code_challenge=abc&code_challenge_method=S256" : ""),
+      discoveryUrl: `${base}/oauth/discovery` },
+    reset: { tokenSample: safe ? "kX9$mQ2!vR8#zL5&wP7" : "123456",
+      checkUrl: `${base}/reset-confirm?token={token}` },
+    massAssignment: { url: `${base}/profile`, method: "POST",
+      body: { name: "lab" }, unauthUrl: `${base}/admin` },
+    prototype: { url: `${base}/merge` },
+    hpp: { url: `${base}/echo-param`, param: "q" },
+    deserialization: { samples: safe ? ["plain-value"] : ["rO0ABXNyABFqYXZh"] },
+    sensitiveRateLimit: { url: `${base}/sensitive-login`, attempts: 6 },
+  };
+};
+function mockAudit7bFetcher({ safe = false } = {}) {
+  const calls = [];
+  const fetcher = async (url, opts = {}) => {
+    const u = new URL(url);
+    calls.push({ method: opts.method || "GET", path: u.pathname,
+      headers: opts.headers || {} });
+    const m = u.pathname.match(/^\/lab\/audit7b(-safe)?\/(.+)$/);
+    if (m) {
+      const res = await handleLabAudit7b(new Request(url, {
+        method: opts.method || "GET", headers: opts.headers,
+        body: opts.body }), m[2], { safe: Boolean(m[1]) });
+      const body = await res.text();
+      return { status: res.status, headers: res.headers, body,
+        size: body.length,
+        contentType: res.headers.get("content-type") || "" };
+    }
+    const body = safe
+      ? `<html><script src="https://cdn.example.invalid/lib.js" integrity="sha384-x" crossorigin="anonymous"></script>Lab</html>`
+      : `<html><script src="https://cdn.example.invalid/lib.js"></script>Lab</html>`;
+    return { status: u.pathname === "/lab" ? 200 : 404,
+      headers: new Headers({ "content-type": "text/html",
+        ...(safe ? { "content-security-policy": "frame-ancestors 'self'" }
+                 : { "content-security-policy": "frame-ancestors *" }) }),
+      body, size: body.length, contentType: "text/html" };
+  };
+  return { fetcher, calls };
+}
+
+test("7B validation + pure decisions: families, caps, signatures", () => {
+  assert.equal(MAX_AUDIT7B_REQUESTS, 40);
+  assert.equal(AUDIT7B_FAMILIES.length, 13);
+  const v = validateAudit7bConfig(audit7bCfg(false));
+  assert.equal(v.ok, true, JSON.stringify(v.errors));
+  assert.equal(v.config.plannedRequests, 33);
+  assert.ok(v.config.families.includes("sri"));
+  assert.equal(validateAudit7bConfig({ families: ["nope"] }).ok, false);
+  assert.equal(validateAudit7bConfig({ families: ["traversal"] }).ok, false);
+  assert.equal(validateAudit7bConfig(
+    { traversal: { url: "https://u:p@lab.example.com/f", param: "file" } }).ok, false);
+  assert.equal(validateAudit7bConfig(
+    { sensitiveRateLimit: { url: "https://lab.example.com/login", attempts: 99 } }).ok, false);
+  assert.equal(validateAudit7bConfig(
+    { reset: { checkUrl: "https://lab.example.com/reset" } }).ok, false);
+  assert.equal(traversalDecision({ hits: ["../robots.txt"] }).verdict, "probable");
+  assert.equal(traversalDecision({ baselineMarker: true, hits: ["../robots.txt"] }).verdict, "inconclusive");
+  assert.equal(injectionDecision({ kind: "command",
+    baseline: { status: 401, body: "no" },
+    probe: { status: 200, body: "BFC7Bx" }, marker: "BFC7Bx" }).verdict, "probable");
+  assert.equal(oauthAnalysis("https://idp.example/authorize?response_type=token").implicit, true);
+  assert.equal(discoveryAnalysis({ code_challenge_methods_supported: ["plain"],
+    grant_types_supported: ["password"] }).pkcePlainOnly, true);
+  assert.deepEqual(excessiveDataFields('{"a":{"passwordHash":"x","ok":1}}'),
+    ["passwordHash"]);
+  assert.equal(detectSerializedFormat("rO0ABXNy"), "java-serialized");
+  assert.equal(detectSerializedFormat('O:8:"stdClass":0:{}'), "php-serialized");
+  assert.equal(detectSerializedFormat("hello"), null);
+  assert.equal(sriAnalysis(
+    `<script src="https://cdn.example.invalid/a.js"></script>`,
+    "https://lab.example.com/").verdict, "candidate");
+  assert.equal(frameAncestorsAnalysis(new Headers({
+    "content-security-policy": "frame-ancestors *" })).verdict, "probable");
+  assert.equal(frameAncestorsAnalysis(new Headers({
+    "x-frame-options": "ALLOW-FROM https://x.example" })).verdict, "candidate");
+  // Tier 1 SRI check.
+  const sri = checkSri(
+    `<script src="https://cdn.example.invalid/a.js"></script><script src="/local.js"></script>`,
+    "https://lab.example.com/");
+  assert.equal(sri.findings[0].checkId, "sri.missing");
+  assert.equal(checkSri(
+    `<script src="https://cdn.example.invalid/a.js" integrity="sha384-x"></script>`,
+    "https://lab.example.com/").findings.length, 0);
+});
+
+test("7B engine: vulnerable twins findings, safe twins clean", async () => {
+  for (const safe of [false, true]) {
+    const { fetcher, calls } = mockAudit7bFetcher({ safe });
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      authA: { "x-lab-user": "alice" },
+      checks: { audit7b: true }, audit7b: audit7bCfg(safe),
+    });
+    const ids = report.findings.map((f) => f.checkId);
+    assert.equal(report.advanced.audit7b.enabled, true);
+    assert.ok(report.advanced.audit7b.requestsUsed <= MAX_AUDIT7B_REQUESTS,
+      `${report.advanced.audit7b.requestsUsed}`);
+    assert.ok(report.coverage.some((c) => c.includes("Phase 7B")));
+    assert.ok(!JSON.stringify(report).includes("alice"));
+    assert.ok(!JSON.stringify(report).includes("123456"),
+      "reset sample never in report");
+    if (!safe) {
+      for (const id of ["tier2.traversal.lfi", "tier2.injection.nosql",
+        "tier2.injection.command", "tier2.injection.ldap",
+        "tier2.injection.xpath", "tier2.host-header.reflection",
+        "tier2.host-header.reset-link", "tier2.cache.deception",
+        "tier2.oauth.redirect-uri", "tier2.oauth.hardening",
+        "tier2.oauth.discovery", "tier2.reset.token-entropy",
+        "tier2.reset.token-reuse", "tier2.mass-assignment",
+        "tier2.excessive-data", "tier2.bfla.unauthenticated",
+        "tier2.prototype-pollution", "tier2.hpp",
+        "tier2.deserialization.format", "tier2.sri.missing",
+        "tier2.clickjacking.frame-ancestors",
+        "tier2.rate-limit.sensitive"])
+        assert.ok(ids.includes(id), `${id} in ${ids.join(",")}`);
+      const f = report.findings.find((x) => x.checkId === "tier2.traversal.lfi");
+      assert.ok(f.cvss && f.cvss.score > 0);
+      assert.ok(!JSON.stringify(report).includes("lab-fake-hash"),
+        "excessive-data values never recorded");
+    } else {
+      assert.ok(!ids.some((id) => id.startsWith("tier2.traversal") ||
+        id.startsWith("tier2.injection") || id.startsWith("tier2.host-header") ||
+        id.startsWith("tier2.cache.deception") || id.startsWith("tier2.oauth") ||
+        id.startsWith("tier2.reset") || id.startsWith("tier2.mass") ||
+        id.startsWith("tier2.bfla") || id.startsWith("tier2.prototype") ||
+        id === "tier2.hpp" || id.startsWith("tier2.deserialization") ||
+        id.startsWith("tier2.sri") || id.startsWith("tier2.clickjacking") ||
+        id.startsWith("tier2.rate-limit.sensitive")),
+        ids.join(","));
+      assert.equal(report.advanced.audit7b.outcome, "clean");
+      assert.ok(calls.filter((c) => c.path.endsWith("sensitive-login")).length <= 4,
+        "stops on lockout signal");
+    }
+  }
+});
+
+test("7B gates: default off zero requests, off-host denial, invalid config", async () => {
+  {
+    const { fetcher, calls } = mockAudit7bFetcher();
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 }, audit7b: audit7bCfg(false),
+    });
+    assert.equal(report.advanced.audit7b, null);
+    assert.equal(calls.filter((c) => c.path.includes("audit7b")).length, 0);
+  }
+  {
+    const { fetcher, calls } = mockAudit7bFetcher();
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 }, checks: { audit7b: true },
+      audit7b: { traversal: { url: "https://evil.example.net/file", param: "file" } },
+    });
+    assert.equal(calls.filter((c) => c.path === "/file").length, 0);
+    assert.notEqual(report.advanced.audit7b.verdicts.traversal.verdict, "probable");
+  }
+  {
+    const { fetcher } = mockAudit7bFetcher();
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 }, checks: { audit7b: true },
+      audit7b: { families: ["traversal"] },
+    });
+    assert.equal(report.advanced.audit7b.enabled, false);
+    assert.equal(report.advanced.audit7b.reason, "invalid-config");
+  }
+});
+
+test("7B runner flags, dry-run zero fetches, confirmed run value-free", async () => {
+  const args = parseArgs(["--audit7b-traversal-url",
+    "https://lab.example.com/lab/audit7b/file",
+    "--audit7b-traversal-param", "file", "--audit7b-rate-url",
+    "https://lab.example.com/lab/audit7b/sensitive-login"]);
+  assert.equal(args.audit7b, true);
+  assert.equal(args.audit7bTraversalParam, "file");
+  let fetched = 0;
+  const dry = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    audit7b: true, audit7bData: audit7bCfg(false),
+    env: { BFC_RESET_TOKEN_SAMPLE: "123456" },
+    fetcher: async () => { fetched++; throw new Error("must not fetch"); },
+    log: () => {},
+  });
+  assert.equal(dry.ok, true, JSON.stringify(dry.refusals));
+  assert.equal(fetched, 0);
+  assert.ok(dry.plan.advanced.audit7b.families.includes("traversal"));
+  assert.ok(!JSON.stringify(dry.plan).includes("123456"));
+  const { fetcher } = mockAudit7bFetcher();
+  const out = await mkdtemp(path.join(tmpdir(), "bfc-7b-"));
+  const r = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    confirm: true, authorized: true, fetcher, out, log: () => {},
+    audit7b: true, audit7bData: audit7bCfg(false),
+    env: { BFC_RESET_TOKEN_SAMPLE: "123456" },
+  });
+  assert.equal(r.ok, true, JSON.stringify(r.refusals));
+  assert.ok(r.report.findings.some((f) => f.checkId === "tier2.traversal.lfi"));
+  const audit = await readFileFs(r.outputs.auditLog, "utf8");
+  assert.ok(!audit.includes("123456"));
+  const reportJson = await readFileFs(r.outputs.reportJson, "utf8");
+  assert.ok(!reportJson.includes('"123456"'));
+});
+
+test("7B lab route shapes", async () => {
+  const vuln = await import("../app/lab/audit7b/[...case]/route.js");
+  const safe = await import("../app/lab/audit7b-safe/[...case]/route.js");
+  const req = (path, opts) => new Request(`https://lab.example.com${path}`, opts);
+  const t = await vuln.GET(req("/lab/audit7b/file?file=../robots.txt"),
+    { params: { case: ["file"] } });
+  assert.match(await t.text(), /bfc-lab-file/);
+  assert.equal((await safe.GET(req("/lab/audit7b-safe/file?file=../robots.txt"),
+    { params: { case: ["file"] } })).status, 400);
+  const frame = await vuln.GET(req("/lab/audit7b/frame"),
+    { params: { case: ["frame"] } });
+  assert.match(frame.headers.get("content-security-policy"), /frame-ancestors \*/);
+  const frameSafe = await safe.GET(req("/lab/audit7b-safe/frame"),
+    { params: { case: ["frame"] } });
+  assert.match(frameSafe.headers.get("content-security-policy"),
+    /frame-ancestors 'self'/);
 });

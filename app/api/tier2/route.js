@@ -12,6 +12,7 @@ import {
   validateUploadConfig, validateSstiConfig, validateXxeConfig,
 } from "../../../lib/upload-checks.js";
 import { validateCacheConfig } from "../../../lib/cache-checks.js";
+import { validateAudit7bConfig } from "../../../lib/audit7b.js";
 import { validateWsConfig } from "../../../lib/ws-checks.js";
 import { getCanaryStatus, canaryStoreConfigured } from "../../../lib/canary-store.js";
 export const runtime = "nodejs";
@@ -96,6 +97,7 @@ export async function POST(req) {
     websocket: body.checks?.websocket === true, // Phase 6B opt-in
     authCrawl: body.checks?.authCrawl === true, // Phase 7A opt-in
     authzMatrix: body.checks?.authzMatrix === true, // Phase 7A opt-in
+    audit7b: body.checks?.audit7b === true, // Phase 7B opt-in
   };
   const idorObjects = (Array.isArray(body.idorObjects) ? body.idorObjects : []).slice(0, 10)
     .map((pair) => ({ aUrl: String(pair?.aUrl || "").slice(0, 2048), bUrl: String(pair?.bUrl || "").slice(0, 2048) }));
@@ -256,6 +258,48 @@ export async function POST(req) {
         { status: 400, requestId: rid, rateLimit: rl() });
     websocket = input;
   }
+
+  // Phase 7B audit families: grouped designated endpoints,
+  // validated here for a clean 400. Reset token sample is
+  // memory-only (analysed, never logged/persisted/echoed).
+  let audit7b;
+  if (checks.audit7b) {
+    if (!body.audit7b || typeof body.audit7b !== "object")
+      return apiJson({ error: "Audit 7B needs designated family endpoints: audit7b {traversal?, injection?, ...}." },
+        { status: 400, requestId: rid, rateLimit: rl() });
+    const raw = body.audit7b;
+    const sec = (s, fields) => {
+      if (!s || typeof s !== "object") return undefined;
+      const out = {};
+      for (const f of fields) {
+        if (f === "body") { if (s.body && typeof s.body === "object") out.body = s.body; }
+        else if (f === "samples") { if (Array.isArray(s.samples)) out.samples = s.samples.slice(0, 10).map((v) => String(v).slice(0, 4096)); }
+        else if (f === "attempts") { if (s.attempts !== undefined) out.attempts = Number(s.attempts); }
+        else if (typeof s[f] === "string" && s[f]) out[f] = s[f].slice(0, 2048);
+      }
+      return out;
+    };
+    const input = {
+      families: Array.isArray(raw.families) ? raw.families.slice(0, 13) : undefined,
+      traversal: sec(raw.traversal, ["url", "param", "marker"]),
+      injection: sec(raw.injection, ["url", "field"]),
+      hostHeader: sec(raw.hostHeader, ["url", "resetUrl"]),
+      cacheDeception: sec(raw.cacheDeception, ["url"]),
+      oauth: sec(raw.oauth, ["authorizeUrl", "discoveryUrl"]),
+      reset: sec(raw.reset, ["tokenSample", "checkUrl"]),
+      massAssignment: sec(raw.massAssignment, ["url", "method", "body", "unauthUrl"]),
+      prototype: sec(raw.prototype, ["url", "readbackUrl"]),
+      hpp: sec(raw.hpp, ["url", "param"]),
+      deserialization: sec(raw.deserialization, ["samples"]),
+      sensitiveRateLimit: sec(raw.sensitiveRateLimit,
+        ["url", "attempts", "usernameField", "passwordField"]),
+    };
+    const validated = validateAudit7bConfig(input, { baseUrl: body.url });
+    if (!validated.ok)
+      return apiJson({ error: `Audit 7B config invalid: ${validated.errors.join(" ")}` },
+        { status: 400, requestId: rid, rateLimit: rl() });
+    audit7b = input;
+  }
   const storedXss = body.storedXss && typeof body.storedXss === "object" ? {
     submitUrl: pathOpt(body.storedXss.submitUrl),
     listingUrl: pathOpt(body.storedXss.listingUrl),
@@ -298,7 +342,7 @@ export async function POST(req) {
       resetTokenSample: typeof body.resetTokenSample === "string"
         ? body.resetTokenSample.slice(0, 512) : undefined,
       authFlow, workflow, race, graphqlDeep, upload, ssti, xxe,
-      cache, websocket,
+      cache, websocket, audit7b,
     });
     const saved = await saveTier2Scan(report);
     return apiJson({

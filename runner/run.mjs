@@ -42,6 +42,7 @@ import {
   validateUploadConfig, validateSstiConfig, validateXxeConfig,
 } from "../lib/upload-checks.js";
 import { validateCacheConfig } from "../lib/cache-checks.js";
+import { applyAudit7bFlag, AUDIT7B_USAGE, audit7bRequested, buildAudit7bRunnerConfig } from "../lib/audit7b-runner.js";
 import {
   validateWsConfig, httpUpgradeProbe, nativeWsConnect,
 } from "../lib/ws-checks.js";
@@ -121,6 +122,7 @@ export function parseArgs(argv) {
     else if (a === "--cache-authenticated") args.cacheAuthenticated = true;
     else if (a === "--websocket-url") args.websocketUrl = argv[++i];
     else if (a === "--websocket-no-auth-expected") args.websocketAuthExpected = false;
+    else if (a.startsWith("--audit7b")) { if (!applyAudit7bFlag(args, a, () => argv[++i])) throw new Error(`Unknown argument: ${a} (see --help)`); }
     else if (a === "--auth-crawl") args.authCrawl = true;
     else if (a === "--authz-matrix") args.authzMatrix = true;
     else if (a === "--blind-ssrf") args.blindSsrf = true;
@@ -313,6 +315,7 @@ Options:
                             Lab: --idor-a-url .../lab/authz/1
                             --idor-b-url .../lab/authz/2 (safe twin
                             /lab/authz-safe/*)
+${AUDIT7B_USAGE}
   --blind-ssrf --canary-base https://bugfinder-creed.vercel.app
                             Inject signed canary URLs into URL-like params;
                             tokens minted/polled via the canary deployment
@@ -420,6 +423,7 @@ export async function runRunner(opts = {}) {
     websocket: Boolean(opts.websocketUrl || opts.websocketData !== undefined),
     authCrawl: opts.authCrawl === true,
     authzMatrix: opts.authzMatrix === true,
+    audit7b: audit7bRequested(opts),
   };
   // Phase 4B credentials: env only. Flags reference env var NAMES,
   // never values, so secrets stay out of shell history/process lists.
@@ -734,6 +738,16 @@ export async function runRunner(opts = {}) {
     }
   }
 
+  // --- Phase 7B audit families (designated endpoints) ---
+  let audit7bDef, audit7bSummary = null;
+  if (checks.audit7b) {
+    const built = buildAudit7bRunnerConfig(opts,
+      { program, decideProgramScope, env });
+    refusals.push(...built.refusals);
+    audit7bDef = built.def;
+    audit7bSummary = built.summary;
+  }
+
   // --- gates that apply even to dry-run ---
   let decision = null;
   if (program && opts.target) {
@@ -792,6 +806,7 @@ export async function runRunner(opts = {}) {
       xxe: xxeSummary,
       cache: cacheSummary,
       websocket: websocketSummary,
+      audit7b: audit7bSummary,
     },
   } : null;
 
@@ -832,6 +847,9 @@ export async function runRunner(opts = {}) {
             : "") +
           (plan.advanced.websocket
             ? ` websocket=${plan.advanced.websocket.path} planned<=${plan.advanced.websocket.plannedRequests}probes authExpected=${plan.advanced.websocket.authExpected} (raw Upgrade handshake + native echo; values never shown/stored)`
+            : "") +
+          (plan.advanced.audit7b
+            ? ` audit7b=[${plan.advanced.audit7b.families.join(",")}] planned<=${plan.advanced.audit7b.plannedRequests}req paths=[${plan.advanced.audit7b.paths.join(",")}] (designated endpoints, canary-safe; values never shown/stored)`
             : "") +
           (seedNotes.length ? `; ${seedNotes.join("; ")}` : ""));
     log(`Identification: User-Agent "${plan.identification.userAgent}"` +
@@ -900,7 +918,7 @@ export async function runRunner(opts = {}) {
     } : undefined,
     apiOperations, canary, workflow: workflowDef, race: raceDef,
     graphqlDeep: graphqlDeepDef, upload: uploadDef, ssti: sstiDef,
-    xxe: xxeDef, cache: cacheDef, websocket: websocketDef,
+    xxe: xxeDef, cache: cacheDef, websocket: websocketDef, audit7b: audit7bDef,
     // Phase 6B runner-side WebSocket transport: raw Upgrade probe
     // (Origin/auth control) + native WebSocket echo. Injectable
     // for tests; hosted mode never passes these (handshake-only).

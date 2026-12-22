@@ -68,8 +68,8 @@ export function Tier2Report({ report }) {
       report.advanced.blindSsrf?.length || report.advanced.authFlow ||
       report.advanced.workflow || report.advanced.race || report.advanced.graphqlDeep ||
       report.advanced.upload || report.advanced.ssti?.length || report.advanced.xxe ||
-      report.advanced.cache || report.advanced.websocket) ? (
-      <div className="card"><h3>Advanced checks (Phase 2B/3B/4B/5A/5B/5C/6A/6B/7A)</h3>
+      report.advanced.cache || report.advanced.websocket || report.advanced.audit7b) ? (
+      <div className="card"><h3>Advanced checks (Phase 2B/3B/4B/5A/5B/5C/6A/6B/7A/7B)</h3>
         {report.advanced.seeds?.supplied ? <p className="muted small">Seeds: {report.advanced.seeds.supplied} supplied, {report.advanced.seeds.queued} queued, {report.advanced.seeds.dropped} dropped (never fetched).</p> : null}
         {(report.advanced.auth?.aHeaderNames?.length || report.advanced.auth?.bHeaderNames?.length) ?
           <p className="muted small">Test-account headers used (names only, values never stored): A [{report.advanced.auth.aHeaderNames.join(", ")}] · B [{report.advanced.auth.bHeaderNames.join(", ")}]</p> : null}
@@ -235,6 +235,19 @@ export function Tier2Report({ report }) {
                   ? <> · echo: {report.advanced.websocket.probes.echo.echoed ? "verbatim" : "no-echo"}</> : null}</>}</p>
           {report.advanced.websocket.limitation
             ? <p className="muted">{report.advanced.websocket.limitation}</p> : null}
+        </div> : null}
+        {report.advanced.audit7b ? <div className="small">
+          <p className="muted">Audit families (Phase 7B):{" "}
+            {report.advanced.audit7b.enabled === false
+              ? <>not run ({report.advanced.audit7b.reason})</>
+              : <>{report.advanced.audit7b.requestsUsed}/{report.advanced.audit7b.requestCap} request(s)
+                {" "}→ <strong>{report.advanced.audit7b.outcome}</strong>
+                {" "}· designated endpoints only, canary-safe; values never stored</>}</p>
+          {report.advanced.audit7b.verdicts ? <ul>
+            {Object.entries(report.advanced.audit7b.verdicts).map(([family, v]) => (
+              <li key={family}><span className="mono">{family}</span>
+                {v.path ? <> <span className="mono">{v.path}</span></> : null}
+                {" "}→ <strong>{v.verdict}</strong></li>))}</ul> : null}
         </div> : null}
         {report.advanced.blindSsrf?.length ? <ul className="small">{report.advanced.blindSsrf.map((d, i) => (
           <li key={i}>Blind SSRF canary <span className="mono">{d.path}?{d.param}=</span>: target HTTP {d.targetStatus}, canary hit: <strong>{d.hit ? "YES" : "no"}</strong>{d.hitAt ? ` at ${d.hitAt}` : ""}</li>))}</ul> : null}

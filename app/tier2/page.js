@@ -100,6 +100,9 @@ export default function Tier2() {
   // Phase 7A stateful auth crawl + authorization matrix (opt-in).
   const [checkAuthCrawl, setCheckAuthCrawl] = useState(false);
   const [checkAuthzMatrix, setCheckAuthzMatrix] = useState(false);
+  // Phase 7B audit families (opt-in; grouped designated endpoints).
+  const [checkAudit7b, setCheckAudit7b] = useState(false);
+  const [audit7bJson, setAudit7bJson] = useState("");
   const timer = useRef(null);
   useEffect(() => () => clearInterval(timer.current), []);
 
@@ -154,6 +157,14 @@ export default function Tier2() {
         setBusy(false); clearInterval(timer.current); return;
       }
     }
+    let audit7bDef;
+    if (checkAudit7b) {
+      try { audit7bDef = JSON.parse(audit7bJson); }
+      catch {
+        setErr("Audit 7B config is not valid JSON. Fix it and retry — nothing was sent.");
+        setBusy(false); clearInterval(timer.current); return;
+      }
+    }
     const body = {
       url: target,
       ...(planner !== "default" ? { planner } : {}),
@@ -168,7 +179,7 @@ export default function Tier2() {
         graphqlDeep: checkGraphqlDeep, upload: checkUpload,
         ssti: checkSsti, xxe: checkXxe,
         cache: checkCache, websocket: checkWebsocket,
-        authCrawl: checkAuthCrawl, authzMatrix: checkAuthzMatrix },
+        authCrawl: checkAuthCrawl, authzMatrix: checkAuthzMatrix, audit7b: checkAudit7b },
       ...(checkAuthFlow ? { authFlow: {
         ...(loginPath.trim() ? { loginUrl: abs(loginPath) } : {}),
         ...(protectedPath.trim() ? { protectedUrl: abs(protectedPath) } : {}),
@@ -211,6 +222,7 @@ export default function Tier2() {
       ...(checkWebsocket ? { websocket: {
         url: abs(websocketPath.trim() || target),
         authExpected: websocketAuthExpected } } : {}),
+      ...(checkAudit7b ? { audit7b: audit7bDef } : {}),
       ...(checkRace ? { race: {
         url: abs(racePath.trim() || target), method: raceMethod,
         ...(raceParamsObj ? { params: raceParamsObj } : {}),
@@ -236,6 +248,7 @@ export default function Tier2() {
       setTestUserA(""); setTestPassA(""); setTestUserB(""); setTestPassB("");
       setWorkflowJson(""); // may contain test-data values; never linger
       setRaceParams(""); // may contain a test coupon; never linger
+      setAudit7bJson(""); // may contain a reset token sample; never linger
     }
   }
   return (<div>
@@ -468,6 +481,16 @@ export default function Tier2() {
         <strong>Stateful authenticated crawl</strong> — lab: auth flow login <span className="mono">/lab/login</span> then crawl; account page links object + logout (logout must be skipped).</label></p>
       <p className="small"><label><input type="checkbox" checked={checkAuthzMatrix} onChange={(e) => setCheckAuthzMatrix(e.target.checked)} />{" "}
         <strong>Authorization matrix</strong> — lab twins: <span className="mono">/lab/authz/1</span>+<span className="mono">/lab/authz/2</span> (anyone reads any object) vs <span className="mono">/lab/authz-safe/1</span> (owner-only; A=<span className="mono">x-lab-user: alice</span>, B=<span className="mono">x-lab-user: bob</span> in IDOR fields above).</label></p>
+      <hr />
+      <p className="muted small"><strong>Phase 7B audit families</strong> — missing check families from the ChatGPT+Claude audit, grouped behind one opt-in with <strong>user-designated endpoints per family</strong> (JSON below), ≤40 requests total. Traversal targets a known public-file shape/lab marker only (never sensitive files); NoSQL/command/LDAP/XPath differentials with echo canary; host-header + reset-link canary (example.invalid, no real email); cache deception (.css confusion); OAuth redirect_uri/state/PKCE (redirects never followed, no code exchange); reset token sample analysed in memory, never sent/stored; mass assignment/BFLA canary fields; prototype-pollution canary key; HPP differential; deserialization format, SRI and frame-ancestors passive analysis; sensitive-endpoint rate limit ≤10 invalid attempts, stops on lockout. Lab twins: <span className="mono">/lab/audit7b/file</span>, <span className="mono">login-json</span>, <span className="mono">host</span>, <span className="mono">account</span>, <span className="mono">oauth/authorize</span>, <span className="mono">profile</span>, <span className="mono">merge</span>, <span className="mono">echo-param</span>, <span className="mono">sensitive-login</span> (safe twins under <span className="mono">/lab/audit7b-safe/</span>); frame test at <a href="/lab/frame-test">/lab/frame-test</a>.</p>
+      <p className="small"><label><input type="checkbox" checked={checkAudit7b} onChange={(e) => setCheckAudit7b(e.target.checked)} />{" "}
+        <strong>Audit 7B families</strong> — paste grouped JSON, e.g. <span className="mono">{`{"traversal":{"url":"/lab/audit7b/file","param":"file"},"injection":{"url":"/lab/audit7b/login-json"}}`}</span>. Cleared after the run.</label></p>
+      {checkAudit7b && <div className="grid">
+        <label className="small">Designated endpoints JSON (families: traversal, injection, hostHeader, cacheDeception, oauth, reset, massAssignment, prototype, hpp, deserialization, sensitiveRateLimit; SRI/clickjacking passive)
+          <textarea value={audit7bJson} onChange={(e) => setAudit7bJson(e.target.value)} rows={5}
+            style={fieldStyle} autoComplete="off" spellCheck={false}
+            placeholder={'{"traversal":{"url":"/lab/audit7b/file","param":"file"}}'} /></label>
+      </div>}
     </details>
     {busy && <div className="progress" role="status"><strong>Actively checking {url}</strong>
       <div className="muted small">Crawling, then canary/differential/redirect/exposed-file probes with ≥200ms spacing. Budget ≤120 requests / ≤90s — this bar is elapsed time, not a made-up percentage.</div>
