@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 
-// Phase 2C monitoring UI. Monitors created in this browser are listed
+// Phase 2C monitoring UI; Phase 6C adds subdomain snapshots + alert history. Monitors created in this browser are listed
 // from localStorage (id + manage token). The token is shown once at
 // creation and kept only here; the server stores just its hash.
 const STORE_KEY = "bfc-monitors";
@@ -83,9 +83,9 @@ export default function MonitorPage() {
   }
 
   return (<div>
-    <p className="badge conf-confirmed">Phase 2C · monitoring</p>
+    <p className="badge conf-confirmed">Phase 6C · subdomain monitoring + diff alerts v2</p>
     <h1 style={{ fontSize: 40 }}>Monitor a site</h1>
-    <p className="lede">Re-run the passive Tier 1 scan on a cadence (daily at most) and see what changed: new findings, no-longer-observed findings, still-open count. Optional webhook gets a redacted diff summary — never the report or evidence.</p>
+    <p className="lede">Re-run the passive Tier 1 scan on a cadence (daily at most) and see what changed: new findings, no-longer-observed findings, still-open count — plus a Certificate-Transparency subdomain snapshot with DNS-only status (no HTTP to discovered hosts) and diff alerts for new/disappeared subdomains, newly dangling CNAMEs, new medium+ findings, and certificates expiring within 14 days. Optional webhook gets the redacted alerts-v2 summary — never the report or evidence. CT lists can be partial, so a “disappeared” name can be a sampling gap, not proof of deletion.</p>
 
     <form className="card" onSubmit={create}>
       <h3>Create a monitor</h3>
@@ -127,13 +127,36 @@ export default function MonitorPage() {
           {st.lastDiff && <p><strong>Last diff:</strong> {st.lastDiff.counts.new} new · {st.lastDiff.counts.fixed} no longer observed · {st.lastDiff.counts.stillOpen} still open · {st.lastDiff.counts.changed} changed
             {st.lastScanId && <> · <a href={`/scan/${st.lastScanId}`}>view report</a></>}</p>}
           {st.lastDiff?.note && <p className="muted">{st.lastDiff.note}</p>}
+          {st.subdomainSnapshot && <div>
+            <h4>Subdomain snapshot ({st.subdomainSnapshot.counts?.total ?? st.subdomainSnapshot.names?.length ?? 0} CT names
+              {st.subdomainSnapshot.source ? <> via {st.subdomainSnapshot.source}</> : ""}
+              {st.subdomainSnapshot.partial ? " · partial CT list" : ""}
+              {" "}· DNS checked {st.subdomainSnapshot.dnsChecked}/{st.subdomainSnapshot.counts?.total ?? 0})</h4>
+            {st.subdomainSnapshot.names?.length > 0
+              ? <table className="small"><thead><tr><th>Subdomain</th><th>DNS status</th><th>CNAME / service</th><th>Takeover candidate</th></tr></thead>
+                  <tbody>{st.subdomainSnapshot.names.map((n) => (
+                    <tr key={n.name}><td className="mono">{n.name}</td><td>{n.dnsStatus}</td>
+                      <td className="mono">{n.cname ? `${n.cname}${n.service ? ` (${n.service})` : ""}` : "—"}</td>
+                      <td>{n.takeoverCandidate ? "⚠ dangling — verify manually" : "—"}</td></tr>))}
+                  </tbody></table>
+              : <p className="muted">No CT subdomains discovered in the last run.</p>}
+            <p className="muted">{st.subdomainSnapshot.note}</p>
+          </div>}
+          {st.alertHistory?.length > 0 && <div>
+            <h4>Alert history ({st.alertHistory.length})</h4>
+            <ul className="small">{[...st.alertHistory].reverse().map((a, i) => (
+              <li key={i}><span className="mono">{a.at}</span> · <strong>{a.type}</strong> ({a.severity}) — {a.title}
+                {a.detail ? <span className="muted"> {a.detail}</span> : null}</li>))}
+            </ul>
+          </div>}
         </div>}
         {run?.busy && <p className="muted small">Running Tier 1 scan…</p>}
         {run?.error && <p className="err">{run.error}</p>}
         {run?.data && <p className="small"><strong>Run done:</strong> {run.data.firstRun ? "first run, baseline recorded" :
           `${run.data.counts.new} new · ${run.data.counts.fixed} no longer observed · ${run.data.counts.stillOpen} still open`}
           {" "}· <a href={`/scan/${run.data.scanId}`}>view report</a>
-          {run.data.webhook ? (run.data.webhook.delivered ? " · webhook delivered" : " · webhook delivery failed") : ""}</p>}
+          {run.data.webhook ? (run.data.webhook.delivered ? " · webhook delivered" : " · webhook delivery failed") : ""}
+          {run.data.alerts?.length ? <> · {run.data.alerts.length} alert(s): {run.data.alerts.map((a) => a.type).join(", ")}</> : " · no alerts"}</p>}
         <p>
           <button className="btn ghost" onClick={() => runNow(entry)} disabled={run?.busy}>Run now</button>{" "}
           <button className="btn ghost" onClick={() => refresh(entry)}>Refresh status</button>{" "}

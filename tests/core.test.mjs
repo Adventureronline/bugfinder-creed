@@ -5298,3 +5298,147 @@ test("6B runner + lab routes: flags, dry-run zero fetches, confirmed run", async
       origin: "https://lab.example.com" } }));
   assert.equal(unauthSafe.status, 401);
 });
+
+// ---------- Phase 6C: subdomain monitoring + diff alerts v2 ----------
+test("6C subdomain snapshot: mock CT/DNS status, takeover flag, caps", async () => {
+  const { buildSubdomainSnapshot, diffSubdomainSnapshots, MAX_DNS_CHECKS } =
+    await import("../lib/subdomain-monitor.js");
+  const dns = {
+    "www.example.com": { A: { status: 0, answers: ["192.0.2.1"] }, CNAME: { status: 0, answers: [] } },
+    "old.example.com": { A: { status: 0, answers: [] }, CNAME: { status: 0, answers: ["gone.github.io."] } },
+    "gone.github.io": { A: { status: 3, answers: [] }, AAAA: { status: 3, answers: [] } },
+    "dead.example.com": { A: { status: 3, answers: [] }, CNAME: { status: 3, answers: [] } },
+    "api.example.com": { A: { status: 0, answers: [] }, CNAME: { status: 0, answers: ["api.example.net."] } },
+  };
+  const dnsLookup = async (name, type) => dns[name]?.[type] ?? null;
+  const report = {
+    id: "a".repeat(24), target: { host: "example.com", domain: "example.com" },
+    surface: {
+      subdomains: ["www.example.com", "old.example.com", "dead.example.com", "api.example.com", "www.example.com"],
+      subdomainTotal: 4, subdomainSource: "crt.sh", subdomainPartial: true, takeover: [],
+    },
+  };
+  const snap = await buildSubdomainSnapshot(report, { capturedAt: "2026-12-22T00:00:00Z", dnsLookup });
+  const byName = Object.fromEntries(snap.names.map((n) => [n.name, n]));
+  assert.equal(snap.names.length, 4); // deduped
+  assert.equal(byName["www.example.com"].dnsStatus, "resolves");
+  assert.equal(byName["old.example.com"].dnsStatus, "dangling-cname");
+  assert.equal(byName["old.example.com"].takeoverCandidate, true);
+  assert.equal(byName["old.example.com"].service, "GitHub Pages");
+  assert.equal(byName["dead.example.com"].dnsStatus, "nxdomain");
+  assert.equal(byName["api.example.com"].dnsStatus, "cname");
+  assert.equal(byName["api.example.com"].takeoverCandidate, false);
+  assert.equal(snap.counts.takeoverCandidates, 1);
+  assert.equal(snap.partial, true);
+
+  // DNS cap: names beyond the cap are honestly not-checked.
+  const many = { ...report, surface: { ...report.surface,
+    subdomains: Array.from({ length: MAX_DNS_CHECKS + 5 }, (_, i) => `h${i}.example.com`) } };
+  const capped = await buildSubdomainSnapshot(many, { dnsLookup: async () => null });
+  assert.equal(capped.dnsChecked, MAX_DNS_CHECKS);
+  assert.equal(capped.counts.notChecked, 5);
+  assert.equal(capped.counts.unknown, MAX_DNS_CHECKS); // lookup failure != NXDOMAIN
+
+  // Diff: new / disappeared / newly dangling; baseline is empty.
+  const prev = { partial: false, names: [
+    { name: "www.example.com", takeoverCandidate: false },
+    { name: "gone.example.com", takeoverCandidate: false },
+    { name: "old.example.com", takeoverCandidate: false },
+  ] };
+  const d = diffSubdomainSnapshots(prev, snap);
+  assert.deepEqual(d.newSubdomains, ["api.example.com", "dead.example.com"]);
+  assert.deepEqual(d.disappeared, ["gone.example.com"]);
+  assert.deepEqual(d.newlyDangling.map((x) => x.name), ["old.example.com"]);
+  assert.equal(diffSubdomainSnapshots(null, snap).baseline, true);
+  assert.deepEqual(diffSubdomainSnapshots(null, snap).counts, { new: 0, disappeared: 0, newlyDangling: 0 });
+});
+
+test("6C monitor alerts: generation, history, webhook v2, cron run (mock CT/DNS)", async () => {
+  const { buildMonitorAlerts, mergeAlertHistory, MAX_ALERT_HISTORY } =
+    await import("../lib/subdomain-monitor.js");
+  // Alert rules in isolation: medium+ new findings only, cert <14d.
+  const { alerts } = buildMonitorAlerts({
+    report: { id: "s", target: { host: "example.com" }, profile: { tls: { daysToExpiry: 10, validTo: "2027-01-01" } } },
+    diff: { new: [
+      { title: "Low thing", severity: "low", confidence: "probable", checkId: "x.low" },
+      { title: "Med thing", severity: "medium", confidence: "probable", checkId: "x.med" },
+      { title: "High thing", severity: "high", confidence: "confirmed", checkId: "x.high" },
+    ] },
+    previousSnapshot: { names: [] },
+    snapshot: { names: [{ name: "new.example.com", takeoverCandidate: false }] },
+    generatedAt: "2026-12-22T00:00:00Z",
+  });
+  assert.deepEqual(alerts.map((a) => a.type),
+    ["subdomain.new", "finding.new", "finding.new", "cert.expiry"]);
+  assert.equal(mergeAlertHistory(Array.from({ length: MAX_ALERT_HISTORY }, (_, i) => ({ i })), alerts).length, MAX_ALERT_HISTORY);
+
+  // Full lifecycle through the monitor service with mock scan + DNS.
+  const store = mockMonitorStore();
+  let now = Date.parse("2026-12-22T00:00:00Z");
+  const scans = new Map(); let seq = 0;
+  const webhookCalls = [];
+  const finding = (fp, title, severity) => ({ fingerprint: fp, checkId: "x", title, severity, confidence: "probable", evidence: "SECRET-EVIDENCE" });
+  const svc = createMonitorService({
+    store, nowFn: () => now,
+    scanFn: async (url) => {
+      seq++;
+      const report = {
+        id: `scan${seq}`.padEnd(24, "0"), tier: 1, startedAt: new Date(now).toISOString(),
+        target: { host: "example.com", domain: "example.com", finalUrl: url },
+        findings: seq === 1 ? [finding("a", "Old low", "low")]
+          : [finding("b", "New medium", "medium"), finding("c", "New low", "low")],
+        profile: { tls: { daysToExpiry: seq === 1 ? 60 : 9, validTo: "2026-12-31" } },
+        surface: {
+          subdomains: seq === 1 ? ["www.example.com", "old.example.com"]
+            : ["www.example.com", "old.example.com", "fresh.example.com"],
+          subdomainTotal: seq === 1 ? 2 : 3, subdomainSource: "crt.sh", subdomainPartial: false,
+          takeover: seq === 1 ? [] : [{ subdomain: "old.example.com", cname: "gone.github.io", service: "GitHub Pages", dangling: true }],
+        },
+      };
+      scans.set(report.id, report);
+      return report;
+    },
+    snapshotFn: async (report, opts) => {
+      const { buildSubdomainSnapshot } = await import("../lib/subdomain-monitor.js");
+      return buildSubdomainSnapshot(report, { ...opts, dnsLookup: async (name, type) => {
+        if (name === "old.example.com" && type === "CNAME")
+          return { status: 0, answers: seq === 1 ? ["live.example.net."] : ["gone.github.io."] };
+        if (name === "gone.github.io") return { status: 3, answers: [] };
+        if (type === "A") return { status: 0, answers: ["192.0.2.1"] };
+        return { status: 0, answers: [] };
+      } });
+    },
+    saveScanFn: async () => ({ persisted: true }),
+    getScanFn: async (id) => scans.get(id) || null,
+    webhookFn: async (url, payload) => { webhookCalls.push(payload); return { delivered: true, status: 200 }; },
+    auditFn: async () => {},
+  });
+  const created = await svc.createMonitor(
+    { url: "https://example.com", webhookUrl: "https://hooks.example.com/secret-path" }, { ip: "9.9.9.9" });
+  const run1 = await svc.runMonitor(created.id, { token: created.manageToken });
+  assert.equal(run1.ok, true);
+  assert.deepEqual(run1.alerts, []); // baseline: no subdomain/finding alerts, cert fine
+  assert.equal(run1.subdomainSnapshot.counts.total, 2);
+  assert.ok(scans.get(run1.scanId).subdomainSnapshot, "snapshot stored with the scan report");
+
+  now += MIN_CADENCE_HOURS * 3600_000 + 1000;
+  const due = await svc.runDueMonitors(); // cron path includes snapshot+alerts
+  assert.equal(due.ran, 1);
+  assert.deepEqual(due.results[0].alerts.sort(),
+    ["cert.expiry", "finding.new", "subdomain.dangling-cname", "subdomain.new"]);
+
+  const status = await svc.getMonitorStatus(created.id);
+  assert.equal(status.monitor.subdomainSnapshot.counts.takeoverCandidates, 1);
+  assert.equal(status.monitor.alertHistory.length, 4);
+  assert.deepEqual(status.monitor.lastDiff.subdomain.newSubdomains, ["fresh.example.com"]);
+
+  const payload = webhookCalls.at(-1);
+  assert.equal(payload.payloadVersion, 2);
+  assert.deepEqual(payload.alerts.map((a) => a.type).sort(),
+    ["cert.expiry", "finding.new", "subdomain.dangling-cname", "subdomain.new"]);
+  assert.deepEqual(payload.subdomain.newlyDangling.map((d) => d.name), ["old.example.com"]);
+  assert.equal(payload.cert.daysToExpiry, 9);
+  const payloadJson = JSON.stringify(payload);
+  assert.ok(!payloadJson.includes("SECRET-EVIDENCE") && !payloadJson.includes("secret-path")
+    && !payloadJson.includes(created.manageToken), "webhook v2 stays redacted");
+});
