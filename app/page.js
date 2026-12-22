@@ -38,7 +38,7 @@ export default function Home() {
     </form>
     {busy && <div className="progress" role="status"><strong>Assessing {url}</strong><div className="muted small">Fetching the page, then checking transport, headers, cookies, CORS, DNS, certificate and known-vulnerable libraries. Usually 5–30s depending on the target — this bar is elapsed time, not a made-up percentage.</div><div className="bar"><i style={{ width: `${Math.min(96, elapsed * 3)}%` }} /></div></div>}
     {err && <div className="err" role="alert">{err}</div>}
-    <p className="muted small">At most ~12 requests to the target, identified User-Agent, no crawling, no parameter testing, no exposed-file probing. Active checks (Tier 2) will require ownership verification. When server persistence is configured, reports get a private-by-link shareable URL (anyone with the link can view) and re-scans show a diff against the previous scan of the same host; otherwise reports stay in your browser only.</p>
+    <p className="muted small">At most ~12 requests to the target, identified User-Agent, no crawling, no parameter testing, no exposed-file probing. Active checks (Tier 2) require ownership verification. When server persistence is configured, reports get a private-by-link shareable URL (anyone with the link can view) and re-scans show a diff against the previous scan of the same host; otherwise reports stay in your browser only.</p>
     {recent.length > 0 && <div className="card"><h3>Recent scans from this browser</h3>
       <ul>{recent.map((x) => <li key={x.id}><a href={`/scan/${x.id}`}>{x.host}</a> <span className="muted small">· {x.startedAt}{x.persisted ? " · shareable link" : " · this browser only"}</span></li>)}</ul></div>}
     <div className="grid">
@@ -49,7 +49,7 @@ export default function Home() {
     <h2>The three tiers</h2>
     <div className="grid">
       <div className="card"><h3>Tier 1 — any URL (live)</h3><p className="muted">Single fetch + redirects, header/cookie/CSP/CORS analysis, TLS, DNS SPF/DMARC/CAA, RDAP, CT subdomains, fingerprint, JS library versions, masked secret patterns, security.txt.</p></div>
-      <div className="card"><h3>Tier 2 — verified owners (gate live)</h3><p className="muted">Ownership verification (DNS TXT / well-known file) and the deny-by-default scope engine are live at <a href="/verify">/verify</a>. Active checks — crawl, parameter discovery, reflected-XSS canary, SQLi differential, exposed-file checks, curated Nuclei subset — land next, only behind that gate, with request/response proof.</p></div>
+      <div className="card"><h3>Tier 2 — verified owners (live)</h3><p className="muted">Ownership verification at <a href="/verify">/verify</a>, then active checks at <a href="/tier2">/tier2</a>: bounded crawl, reflected-XSS canary, SQLi differential, open-redirect proof, exposed-file checks — GET only, hard request/time budgets, every request re-checked against the deny-by-default scope gate. Curated Nuclei ships later in the self-hosted runner.</p></div>
       <div className="card"><h3>Tier 3 — never</h3><p className="muted">Brute force, DoS, RCE exploitation, database dumping, account bypass. Absent from the codebase, not hidden behind a flag.</p></div>
     </div>
   </div>);

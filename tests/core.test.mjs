@@ -490,3 +490,172 @@ test("verify expiry: pending 24h, verified 30d, effective status flips", () => {
   assert.equal(effectiveStatus(verified, NOW + VERIFIED_TTL_MS + 1), "expired");
   assert.equal(effectiveStatus({ status: "revoked", expires_at: verified.expires_at }, NOW), "revoked");
 });
+
+// ---- slice 4: Tier 2 active checks ----
+import {
+  runTier2, xssReflection, xssPayload, sqliDecision, openRedirectDecision,
+  exposedFileDecision, EXPOSED_PATHS, isCrawlableUrl, extractLinksAndForms,
+  directoryListing, verboseError, TIER2_LIMITS,
+} from "../lib/tier2.js";
+
+test("tier2 xss canary: unescaped vs escaped vs absent", () => {
+  const canary = "abcd1234";
+  assert.equal(xssReflection(`<p>Results for: ${xssPayload(canary)}</p>`, canary), "unescaped");
+  assert.equal(xssReflection(`<p>Results for: bfc${canary}&quot;&#39;&lt;&gt;</p>`, canary), "escaped");
+  assert.equal(xssReflection(`<p>nothing here</p>`, canary), "absent");
+});
+
+test("tier2 sqli differential: error, boolean pair, clean", () => {
+  const base = { status: 200, body: "<h1>Item</h1><p>1 item found: Widget</p>" };
+  const err = { status: 200, body: "You have an error in your SQL syntax near ''1''" };
+  assert.equal(sqliDecision({ baseline: base, quote: err }).verdict, "probable");
+  const t = { status: 200, body: base.body };
+  const f = { status: 200, body: "<h1>Item</h1><p>0 items found. Try another search term please.</p>" };
+  assert.equal(sqliDecision({ baseline: base, quote: base, trueCond: t, falseCond: f }).verdict, "probable");
+  assert.equal(sqliDecision({ baseline: base, quote: base, trueCond: base, falseCond: base }).verdict, "clean");
+  // error text already in baseline must not fake a finding
+  assert.equal(sqliDecision({ baseline: err, quote: err, trueCond: err, falseCond: err }).verdict, "clean");
+});
+
+test("tier2 open redirect decision", () => {
+  const canary = "https://example.org/bfc-canary";
+  assert.equal(openRedirectDecision(302, canary, canary).verdict, "confirmed");
+  assert.equal(openRedirectDecision(302, "/lab", canary).verdict, "clean");
+  assert.equal(openRedirectDecision(200, null, canary).verdict, "clean");
+});
+
+test("tier2 exposed file: signature + soft-404 baseline, contents never returned", () => {
+  const spec = EXPOSED_PATHS.find((x) => x.path === "/.env");
+  const soft = { status: 200, body: "<html>SPA shell</html>", size: 20 };
+  const real = { status: 200, body: "APP_ENV=prod\nDATABASE_URL=postgres://x\nSECRET_KEY=abc\n", size: 52 };
+  const hit = exposedFileDecision(spec, real, soft);
+  assert.equal(hit.verdict, "confirmed");
+  assert.ok(!JSON.stringify(hit).includes("SECRET_KEY=abc"));
+  assert.equal(exposedFileDecision(spec, soft, soft).verdict, "clean"); // catch-all shell
+  assert.equal(exposedFileDecision(spec, { status: 404, body: "nope", size: 4 }, soft).verdict, "clean");
+  assert.equal(exposedFileDecision(spec, real, real).verdict, "clean"); // identical to baseline
+  assert.ok(EXPOSED_PATHS.length <= 12);
+});
+
+test("tier2 crawl filtering: same exact host, denylist, static assets", () => {
+  assert.equal(isCrawlableUrl("https://example.com/a?x=1", "example.com"), true);
+  assert.equal(isCrawlableUrl("https://sub.example.com/a", "example.com"), false);
+  assert.equal(isCrawlableUrl("https://example.com/logout", "example.com"), false);
+  assert.equal(isCrawlableUrl("https://example.com/delete/3", "example.com"), false);
+  assert.equal(isCrawlableUrl("https://example.com/app.js", "example.com"), false);
+  assert.equal(isCrawlableUrl("https://example.com:8080/a", "example.com"), false);
+  const { urls, params, forms } = extractLinksAndForms(
+    `<a href="/search?q=hi">s</a><a href="https://other.example/x">o</a>` +
+    `<form method="get" action="/item"><input name="id"></form>` +
+    `<form method="post" action="/login"><input name="password"></form>`,
+    "https://example.com/", "example.com");
+  assert.ok(urls.every((u) => u.startsWith("https://example.com")));
+  assert.ok(params.some((p) => p.param === "q") && params.some((p) => p.param === "id"));
+  assert.ok(!params.some((p) => p.param === "password"));
+  assert.equal(forms.filter((f) => f.method === "post").length, 1);
+});
+
+test("tier2 directory listing + verbose error signatures", () => {
+  assert.equal(directoryListing("<title>Index of /files</title>"), true);
+  assert.equal(directoryListing("<title>Home</title>"), false);
+  assert.ok(verboseError("Traceback (most recent call last): ..."));
+  assert.equal(verboseError("<p>Something went wrong.</p>"), null);
+});
+
+const T2_VERIFIED = { host: "lab.example.com", status: "verified", expiresAt: new Date(Date.now() + 86400_000).toISOString() };
+function mockSite() {
+  const calls = [];
+  const page = (body, status = 200, headers = {}) => ({
+    status, body, size: body.length, contentType: "text/html",
+    headers: new Headers(headers),
+  });
+  const fetcher = async (url) => {
+    calls.push(url);
+    const u = new URL(url);
+    if (u.pathname === "/lab")
+      return page(`<html><body><a href="/lab/search?q=widget">s</a><a href="/lab/search-safe?q=widget">ss</a>` +
+        `<a href="/lab/item?id=1">i</a><a href="/lab/item-safe?id=1">is</a>` +
+        `<a href="/lab/redirect?next=/lab">r</a><a href="/lab/redirect-safe?next=/lab">rs</a>` +
+        `<a href="/logout">out</a><a href="https://other.example.com/x">ext</a></body></html>`);
+    if (u.pathname === "/lab/search") return page(`<html><body>Results for: ${u.searchParams.get("q")}</body></html>`);
+    if (u.pathname === "/lab/search-safe")
+      return page(`<html><body>Results for: ${u.searchParams.get("q").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")}</body></html>`);
+    if (u.pathname === "/lab/item") {
+      const id = u.searchParams.get("id") || "1";
+      if (id.includes("'")) return page(`<html><body>You have an error in your SQL syntax (fake)</body></html>`);
+      if (/AND\s+1\s*=\s*2/i.test(id)) return page(`<html><body>0 fake items found.</body></html>`);
+      return page(`<html><body>1 fake item found: Widget</body></html>`);
+    }
+    if (u.pathname === "/lab/item-safe") {
+      const id = u.searchParams.get("id") || "1";
+      return page(/^\d+$/.test(id) ? `<html><body>1 fake item found: Widget</body></html>` : `<html><body>0 fake items found.</body></html>`);
+    }
+    if (u.pathname === "/lab/redirect")
+      return page("", 302, { location: u.searchParams.get("next") || "/lab" });
+    if (u.pathname === "/lab/redirect-safe") {
+      const next = u.searchParams.get("next") || "/lab";
+      return page("", 302, { location: next.startsWith("/") && !next.startsWith("//") ? next : "/lab" });
+    }
+    if (u.pathname === "/lab/.env")
+      return { status: 200, body: "BFC_LAB_FAKE=1\nFAKE_API_KEY=lab-fake\n", size: 34, contentType: "text/plain", headers: new Headers() };
+    return page("<html><body>Not found</body></html>", 404);
+  };
+  return { fetcher, calls };
+}
+
+test("tier2 engine: scope deny short-circuits before any fetch", async () => {
+  let fetched = 0;
+  await assert.rejects(
+    runTier2("https://lab.example.com/lab", {
+      verification: null,
+      fetcher: async () => { fetched++; throw new Error("must not fetch"); },
+    }),
+    (e) => e.status === 403 && e.reasons.length > 0);
+  assert.equal(fetched, 0);
+});
+
+test("tier2 engine: lab twins — vuln confirmed, fixed clean, budgets respected", async () => {
+  const { fetcher, calls } = mockSite();
+  const audits = [];
+  const report = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher,
+    auditFn: async (host, action) => audits.push(action),
+    limits: { minIntervalMs: 0 },
+  });
+  const byCheck = (id) => report.findings.filter((f) => f.checkId === id);
+  assert.equal(byCheck("tier2.xss.reflected").length, 1);
+  assert.equal(byCheck("tier2.xss.reflected")[0].confidence, "confirmed");
+  assert.ok(byCheck("tier2.xss.reflected")[0].url.includes("/lab/search?"));
+  assert.equal(byCheck("tier2.sqli.differential").length, 1);
+  assert.ok(byCheck("tier2.sqli.differential")[0].url.includes("/lab/item?"));
+  assert.equal(byCheck("tier2.open-redirect").length, 1);
+  assert.ok(byCheck("tier2.open-redirect")[0].url.includes("/lab/redirect?"));
+  assert.equal(byCheck("tier2.exposed-file").length, 1);
+  assert.ok(byCheck("tier2.exposed-file")[0].url.endsWith("/lab/.env"));
+  assert.ok(!JSON.stringify(report).includes("FAKE_API_KEY=lab-fake")); // contents never stored
+  assert.ok(report.requestsUsed <= TIER2_LIMITS.maxRequests);
+  assert.equal(report.requestsUsed, calls.length);
+  assert.ok(calls.every((u) => new URL(u).hostname === "lab.example.com")); // never off-host
+  assert.ok(!calls.some((u) => u.includes("/logout"))); // denylist never fetched
+  assert.deepEqual(audits, ["tier2.start", "tier2.finish"]);
+});
+
+test("tier2 engine: request budget is a hard stop", async () => {
+  const { fetcher, calls } = mockSite();
+  const report = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher, limits: { minIntervalMs: 0, maxRequests: 5 },
+  });
+  assert.ok(calls.length <= 5);
+  assert.equal(report.requestsUsed, calls.length);
+  assert.ok(report.stoppedEarly);
+});
+
+test("tier2 engine: stops after consecutive 5xx errors", async () => {
+  let n = 0;
+  const report = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, limits: { minIntervalMs: 0 },
+    fetcher: async () => { n++; return { status: 503, body: "down", size: 4, contentType: "text/html", headers: new Headers() }; },
+  });
+  assert.ok(n <= TIER2_LIMITS.maxConsecutiveErrors + EXPOSED_PATHS.length);
+  assert.ok(report.stoppedEarly?.includes("consecutive"));
+});

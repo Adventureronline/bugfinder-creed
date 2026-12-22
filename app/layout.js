@@ -3,9 +3,9 @@ export const metadata = { title: "BugFinder Creed — evidence-first passive sec
 export default function RootLayout({ children }) {
   return (<html lang="en"><body>
     <header className="top"><a className="brand" href="/">⚔ BugFinder <span>Creed</span></a>
-      <nav><a href="/">Scan</a><a href="/verify">Verify</a><a href="/method">Method</a><a href="/eval">Eval</a>
+      <nav><a href="/">Scan</a><a href="/verify">Verify</a><a href="/tier2">Tier 2</a><a href="/method">Method</a><a href="/eval">Eval</a>
       <a href="https://github.com/Adventureronline/bugfinder-creed" target="_blank" rel="noreferrer">GitHub</a></nav></header>
     <main>{children}</main>
-    <footer>Passive Tier-1 assessment only in this slice. A clean report means “no findings from these checks”, never “this site is secure”. Only test systems you own or are authorized to test.</footer>
+    <footer>Tier 1 passive for any URL; Tier 2 active checks only on ownership-verified hosts. A clean report means “no findings from these checks”, never “this site is secure”. Only test systems you own or are authorized to test.</footer>
   </body></html>);
 }

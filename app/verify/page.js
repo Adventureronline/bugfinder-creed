@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 async function post(path, body) {
   const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -23,10 +23,25 @@ export default function Verify() {
   const [scopeUrl, setScopeUrl] = useState("");
   const [scope, setScope] = useState(null);
   const [scopeErr, setScopeErr] = useState("");
+  const [resumeId, setResumeId] = useState("");
+  const [resumeCheck, setResumeCheck] = useState(null);
+  const [resumeErr, setResumeErr] = useState("");
+  // A started verification survives reloads: id+host persist locally so
+  // "Check now" can be resumed after placing the token (slice-3 UI gap).
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("bfc-verify-pending") || "null");
+      if (saved?.id) { setResumeId(saved.id); if (saved.host) setHost(saved.host); }
+    } catch {}
+  }, []);
 
   async function start(e) {
     e.preventDefault(); setBusy(true); setErr(""); setCheck(null);
-    try { setStarted(await post("/api/verify/start", { host: host.trim() })); }
+    try {
+      const data = await post("/api/verify/start", { host: host.trim() });
+      setStarted(data); setResumeId(data.id);
+      try { localStorage.setItem("bfc-verify-pending", JSON.stringify({ id: data.id, host: data.host })); } catch {}
+    }
     catch (e2) { setErr(e2.message); setStarted(null); }
     finally { setBusy(false); }
   }
@@ -34,6 +49,15 @@ export default function Verify() {
     setBusy(true); setErr("");
     try { setCheck(await post("/api/verify/check", { id: started.id })); }
     catch (e2) { setErr(e2.message); }
+    finally { setBusy(false); }
+  }
+  async function runResumeCheck(e) {
+    e.preventDefault(); setBusy(true); setResumeErr(""); setResumeCheck(null);
+    try {
+      const data = await post("/api/verify/check", { id: resumeId.trim() });
+      setResumeCheck(data);
+      if (data.status === "verified") { try { localStorage.removeItem("bfc-verify-pending"); } catch {} }
+    } catch (e2) { setResumeErr(e2.message); }
     finally { setBusy(false); }
   }
   async function runScope(e) {
@@ -45,7 +69,7 @@ export default function Verify() {
   return (<div>
     <p className="badge conf-probable">Tier 2 gate · ownership verification</p>
     <h1 style={{ fontSize: 40 }}>Verify you control a host</h1>
-    <p className="lede">Tier 2 active checks (coming in slice 4 — crawl, XSS canary, SQLi differential, exposed files) will only ever run on hosts whose control is proven here. Tier 1 passive scanning stays open to any URL.</p>
+    <p className="lede">Tier 2 active checks (crawl, XSS canary, SQLi differential, exposed files — live at /tier2) only ever run on hosts whose control is proven here. Tier 1 passive scanning stays open to any URL.</p>
     <div className="card"><h3>What verification means — and doesn&apos;t</h3>
       <ul>
         <li>It proves you control <strong>one exact host</strong> (example.com ≠ sub.example.com ≠ www.example.com), for 30 days, revocable with the token.</li>
@@ -84,6 +108,24 @@ export default function Verify() {
               {typeof check.detail === "string" && <li>{check.detail}</li>}
             </ul></div>}
       </div>}
+    </div>}
+
+    <h2>Resume a pending verification</h2>
+    <p className="muted">Started earlier (or on another visit)? Paste the verification id and check again — the token is read from your DNS TXT / well-known file, never re-entered here.</p>
+    <form className="scanbox" onSubmit={runResumeCheck}>
+      <input value={resumeId} onChange={(e) => setResumeId(e.target.value)} placeholder="verification id (24 hex chars)" aria-label="Verification id to resume" required />
+      <button disabled={busy}>{busy ? "Checking…" : "Check by id"}</button>
+    </form>
+    {resumeErr && <div className="err" role="alert">{resumeErr}</div>}
+    {resumeCheck && <div className="card">
+      {resumeCheck.status === "verified"
+        ? <p className="ok"><strong>Verified:</strong> {resumeCheck.host} · expires {resumeCheck.expiresAt}. Tier 2 is unlocked for this exact host at <a href="/tier2">/tier2</a>.</p>
+        : <div><p><strong>Status: {resumeCheck.status}</strong>{resumeCheck.host ? <> for {resumeCheck.host}</> : null}.</p>
+          <ul>
+            {resumeCheck.detail?.dnsTxt && <li>DNS TXT — {resumeCheck.detail.dnsTxt}</li>}
+            {resumeCheck.detail?.wellKnownFile && <li>Well-known file — {resumeCheck.detail.wellKnownFile}</li>}
+            {typeof resumeCheck.detail === "string" && <li>{resumeCheck.detail}</li>}
+          </ul></div>}
     </div>}
 
     <h2>Scope check</h2>

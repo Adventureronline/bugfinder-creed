@@ -4,7 +4,7 @@
 
 ▶ **Live:** https://bugfinder-creed.vercel.app/
 
-BugFinder Creed is an evidence-first bug-bounty-style assessment engine. Slice 1 (live) is Tier 1; slice 2 adds persistence, re-scan diff and SARIF; slice 3 adds the ownership-verification + scope gate Tier 2 will sit behind (no active checks yet). Tier 1 is a bounded passive scan of any public URL. Active checks (Tier 2) will require ownership verification; Tier 3 techniques (brute force, DoS, RCE exploitation, DB dumping, account bypass) are never implemented.
+BugFinder Creed is an evidence-first bug-bounty-style assessment engine. Slice 1 (live) is Tier 1; slice 2 adds persistence, re-scan diff and SARIF; slice 3 adds the ownership-verification + scope gate, and slice 4 adds Tier 2 active checks behind that gate. Tier 1 is a bounded passive scan of any public URL. Active checks (Tier 2) require ownership verification; Tier 3 techniques (brute force, DoS, RCE exploitation, DB dumping, account bypass) are never implemented.
 
 ## What a scan returns
 - **Provenance** — scan ID, timestamp, ruleset version, target requests used vs budget
@@ -37,10 +37,17 @@ Tier 2 active checks (slice 4) will only run behind this gate; slice 3 ships the
 - **API**: `POST /api/verify/start` (token shown once), `POST /api/verify/check`, `GET /api/verify/status?host=`, `POST /api/verify/revoke` (token proof), `POST /api/scope/check` (the gate Tier 2 will call). `verifications` + `audit_log` tables auto-create; every start/check/verify/revoke/scope decision is audit-logged without tokens or query strings. Without `DATABASE_URL` these return 503 and Tier 1 is unaffected.
 - **Self-verify**: set `BFC_SELF_VERIFY_TOKEN` in the deployment env and this app serves its own `/.well-known/bugfinder-creed.txt`, so the flow can be proven on the deployment's own host.
 
+## Tier 2 active checks (slice 4)
+`POST /api/tier2 {url}` runs active proof checks **only** on an ownership-verified exact host: the scope gate is checked before the run and re-checked for every request URL including redirect hops; a deny returns 403 with reasons and sends nothing. Without `DATABASE_URL` there is no verification store, so Tier 2 refuses with an honest 503. Rate limits: 3 runs/hour/IP, 10-minute per-host cooldown. Reports persist private-by-link in `tier2_scans` (`GET /api/tier2/[id]`, UI at `/tier2` and `/tier2/[id]`).
+- **Hard budgets**: ≤120 target requests, ≤90s, GET only, ≥200ms between requests (sequential, concurrency 1), 512 KB streamed response cap, stop after 5 consecutive 5xx/network errors, identifying Tier 2 User-Agent, audit-logged start/finish/deny.
+- **Checks**: bounded same-host crawl (≤25 pages, depth ≤2, denylisted paths skipped, GET forms only — POST forms recorded, never submitted); reflected-XSS canary on ≤20 params (unique canary with HTML metacharacters, confirmed only on byte-for-byte unescaped reflection; no script payloads); SQLi differential on ≤10 params (single-quote error signature or harmless AND 1=1 / AND 1=2 boolean pair, probable only, no extraction, no time-based); open redirect on redirect-named params (canary `https://example.org/bfc-canary`, confirmed on Location header, never followed off-host); exposed files (≤12 curated paths vs a random-path soft-404 baseline + content signatures — contents are never stored or returned, only status/size/signature type); directory-listing and verbose-error checks from crawl responses.
+- **Lab fixtures** at `/lab`: deliberately vulnerable fake pages (reflected XSS, open redirect, fake SQLi differential, fake exposed `/lab/.env`) each with a fixed twin, labelled and noindexed, containing no real data. Run Tier 2 against `https://bugfinder-creed.vercel.app/lab` on the verified deployment host to prove confirmed-vs-clean end-to-end.
+- **Honest limits**: GET only, no authentication, no JavaScript execution, no Nuclei templates in the hosted engine — curated Nuclei ships in the self-hosted runner (slice 8), because a hosted free-tier scanner must stay inside verified-host scope and strict budgets. Clean means no findings from these checks, never "secure".
+
 ## Run locally
 ```bash
 npm install
-npm test        # 45 unit tests: SSRF policy, header/CSP/cookie/CORS rules, context-aware secrets, fingerprinting, surface extraction, inventories, re-scan diff, SARIF, scan-id validation, scope gate, verification token/expiry/host rules
+npm test        # 55 unit tests: SSRF policy, header/CSP/cookie/CORS rules, context-aware secrets, fingerprinting, surface extraction, inventories, re-scan diff, SARIF, scan-id validation, scope gate, verification token/expiry/host rules, Tier 2 canary/SQLi/redirect/exposed-file decisions, crawl filtering, budget + scope-deny short-circuit with mock fetcher
 npm run build && npm start
 ```
 Note: the scanner correctly refuses hosts resolving to private/reserved ranges — in sandboxes with fake-IP DNS (198.18.0.0/15) live scans will be blocked by policy.
@@ -49,7 +56,7 @@ Note: the scanner correctly refuses hosts resolving to private/reserved ranges �
 1. ✅ Tier 1 passive engine + deep routes + exports (JSON/Markdown)
 2. ✅ Neon persistence (private-by-link), re-scan diff, SARIF export
 3. ✅ Ownership verification (DNS TXT / well-known file) + scope engine (Turnstile/OAuth still pending)
-4. Tier 2 active checks for verified targets (XSS canary, SQLi differential, exposed files, curated Nuclei subset)
+4. ✅ Tier 2 active checks for verified targets (crawl, XSS canary, SQLi differential, open redirect, exposed files, lab fixtures; curated Nuclei deferred to self-hosted runner, slice 8)
 5. ML triage + DL response classifier — only if they beat rules baselines on held-out labelled data
 6. Policy-gated agent planner vs deterministic baseline + prompt-injection suite
 7. Grounded GenAI bounty report (Confirmed findings only), public `/eval` lab benchmark
