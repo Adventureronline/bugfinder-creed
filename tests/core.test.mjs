@@ -2,6 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { validateTargetUrl, isPrivateIp, registrableDomain } from "../lib/policy.js";
 import { checkHeaders, checkCookies, checkCors, checkSecrets, fingerprint, detectJsLibraries, extractSurface, parseCsp, cspScriptPolicy, headerInventory, cookieInventory, dnsInventory, parseSecurityTxt, truncate, orderTlsSans, sanMatchesHost, restrictedSensitiveFeatures } from "../lib/checks.js";
+import { diffFindings, buildScanDiff } from "../lib/diff.js";
+import { toSarif } from "../lib/sarif.js";
+import { isValidScanId } from "../lib/store.js";
 
 const H = (obj) => new Headers(obj);
 
@@ -315,4 +318,73 @@ test("surface: internal path total vs shown", () => {
   const small = extractSurface('<a href="/a">a</a><a href="/b">b</a>', "https://example.com/");
   assert.equal(small.internalPathTotal, 2);
   assert.equal(small.internalPaths.length, 2);
+});
+
+// --- Slice 2: diff, SARIF, scan-id validation ---
+const F = (fp, severity = "low", confidence = "informational", checkId = "hdr.x", title = `Finding ${fp}`) =>
+  ({ id: `F-${fp}`, fingerprint: fp, checkId, title, severity, confidence, cwe: "CWE-693", url: "https://example.com/", evidence: "ev", impact: "imp", remediation: "fix", bountyEligibility: "usually-out-of-scope" });
+
+test("diff: new / fixed / still-open / changed by fingerprint", () => {
+  const prev = [F("a"), F("b"), F("c", "medium", "probable")];
+  const curr = [F("a"), F("c", "high", "probable"), F("d")];
+  const d = diffFindings(prev, curr);
+  assert.deepEqual(d.counts, { new: 1, fixed: 1, stillOpen: 1, changed: 1 });
+  assert.equal(d.new[0].fingerprint, "d");
+  assert.equal(d.fixed[0].fingerprint, "b");
+  assert.equal(d.stillOpen[0].fingerprint, "a");
+  assert.equal(d.changed[0].previousSeverity, "medium");
+  assert.equal(d.changed[0].severity, "high");
+});
+
+test("diff: confidence-only change counts as changed, not still-open", () => {
+  const d = diffFindings([F("a", "low", "informational")], [F("a", "low", "probable")]);
+  assert.deepEqual(d.counts, { new: 0, fixed: 0, stillOpen: 0, changed: 1 });
+});
+
+test("diff: empty and first-scan cases", () => {
+  assert.deepEqual(diffFindings([], []).counts, { new: 0, fixed: 0, stillOpen: 0, changed: 0 });
+  assert.equal(diffFindings(null, [F("a")]).counts.new, 1);
+  assert.equal(buildScanDiff(null, { findings: [F("a")] }), null);
+  const d = buildScanDiff(
+    { id: "prev", startedAt: "2026-12-01T00:00:00Z", findings: [F("a")], target: { host: "example.com" } },
+    { findings: [], target: { host: "example.com" } });
+  assert.equal(d.counts.fixed, 1);
+  assert.match(d.note, /not observed/);
+});
+
+test("SARIF: structure, rules deduped by checkId, level mapping", () => {
+  const report = {
+    id: "abc123", tier: 1, rulesetVersion: "tier1-0.2.0", startedAt: "2026-12-22T00:00:00Z",
+    target: { finalUrl: "https://example.com/" },
+    findings: [
+      F("a", "critical", "confirmed", "tls.invalid"),
+      F("b", "high", "probable", "tls.invalid"),
+      F("c", "medium", "candidate", "lib.vulnerable-version"),
+      F("d", "low", "informational", "hdr.hsts.missing"),
+      F("e", "info", "informational", "dns.caa.missing"),
+    ],
+  };
+  const sarif = toSarif(report);
+  assert.equal(sarif.version, "2.1.0");
+  assert.equal(sarif.runs.length, 1);
+  const run = sarif.runs[0];
+  assert.equal(run.tool.driver.name, "BugFinder Creed");
+  assert.equal(run.tool.driver.rules.length, 4);
+  assert.equal(run.results.length, 5);
+  assert.deepEqual(run.results.map((r) => r.level), ["error", "error", "warning", "note", "note"]);
+  const rule = run.tool.driver.rules.find((r) => r.id === "tls.invalid");
+  assert.equal(rule.helpUri, "https://cwe.mitre.org/data/definitions/693.html");
+  assert.ok(rule.properties.tags.includes("CWE-693"));
+  const res = run.results[2];
+  assert.equal(res.partialFingerprints["bugfinder-creed/fingerprint"], "c");
+  assert.equal(res.locations[0].physicalLocation.artifactLocation.uri, "https://example.com/");
+  assert.equal(res.properties.confidence, "candidate");
+  assert.equal(toSarif({ findings: [], target: {} }).runs[0].results.length, 0);
+});
+
+test("scan id validation: new 24-hex and old 8-hex accepted, junk rejected", () => {
+  assert.equal(isValidScanId("0123456789abcdef01234567"), true);
+  assert.equal(isValidScanId("8f1d80b5"), true);
+  for (const bad of ["", "xyz", "../etc/passwd", "ABCDEF0123456789ABCDEF01", "a".repeat(65), null, undefined, 42])
+    assert.equal(isValidScanId(bad), false, String(bad));
 });

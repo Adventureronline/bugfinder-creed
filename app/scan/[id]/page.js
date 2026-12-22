@@ -1,6 +1,7 @@
 "use client";
 import { use } from "react";
 import { useScan, Tabs, Missing, download, toMarkdown, truncateText } from "../../../components/Report.js";
+import { toSarif } from "../../../lib/sarif.js";
 export default function Overview({ params }) {
   const { id } = use(params); const { scan, missing } = useScan(id);
   if (missing) return <Missing />; if (!scan) return <p className="muted">Loading report…</p>;
@@ -10,6 +11,16 @@ export default function Overview({ params }) {
     <p className="mono">{scan.target.finalUrl}</p>
     <p className="muted small">Tier {scan.tier} passive · ruleset {scan.rulesetVersion} · {scan.startedAt} · {(scan.durationMs / 1000).toFixed(1)}s · {scan.requestsUsed}/{scan.requestBudget} target requests · sources: {scan.sources.join(", ")}</p>
     <Tabs id={id} on="overview" />
+    {scan.persisted
+      ? <p className="muted small">Saved server-side — this link is shareable: anyone with this link can view the report, so don&apos;t share scans of sensitive targets.</p>
+      : <p className="muted small">{scan.persistenceNote || "Stored only in this browser — this link will not open for anyone else."}</p>}
+    {scan.diff && <div className="card"><h3>Since last recorded scan of {scan.diff.host || scan.target.host} ({scan.diff.previousStartedAt || "earlier"})</h3>
+      <p><strong>{scan.diff.counts.new} new · {scan.diff.counts.fixed} no longer observed · {scan.diff.counts.stillOpen} still open · {scan.diff.counts.changed} changed</strong></p>
+      {scan.diff.new.length > 0 && <><p className="small"><strong>New</strong></p><ul>{scan.diff.new.map((f) => <li key={f.fingerprint}><span className={`badge sev-${f.severity}`}>{f.severity}</span> <span className={`badge conf-${f.confidence}`}>{f.confidence}</span> {f.title}</li>)}</ul></>}
+      {scan.diff.fixed.length > 0 && <><p className="small"><strong>No longer observed (&ldquo;fixed&rdquo;)</strong></p><ul>{scan.diff.fixed.map((f) => <li key={f.fingerprint}><span className="ok">✓</span> {f.title}</li>)}</ul></>}
+      {scan.diff.changed.length > 0 && <><p className="small"><strong>Changed severity/confidence</strong></p><ul>{scan.diff.changed.map((f) => <li key={f.fingerprint}>{f.title} — {f.previousSeverity}/{f.previousConfidence} → {f.severity}/{f.confidence}</li>)}</ul></>}
+      <p className="muted small">{scan.diff.note}</p></div>}
+    {!scan.diff && scan.firstRecorded && <div className="card"><h3>Re-scan diff</h3><p className="muted">First recorded scan of {scan.target.host} — scan it again later and this card will show what is new, no longer observed, or still open.</p></div>}
     <div className="grid">
       {["critical","high","medium","low","info"].map((s) => <div className="card" key={s}><div className="stat">{c[s] || 0}</div><span className={`badge sev-${s}`}>{s}</span></div>)}
     </div>
@@ -42,6 +53,7 @@ export default function Overview({ params }) {
     <p>
       <button className="btn ghost" onClick={() => download(`bugfinder-${scan.id}.json`, JSON.stringify(scan, null, 2), "application/json")}>Download JSON</button>{" "}
       <button className="btn ghost" onClick={() => download(`bugfinder-${scan.id}.md`, toMarkdown(scan), "text/markdown")}>Download Markdown</button>{" "}
+      <button className="btn ghost" onClick={() => download(`bugfinder-${scan.id}.sarif`, JSON.stringify(toSarif(scan), null, 2), "application/sarif+json")}>Download SARIF</button>{" "}
       <a className="btn ghost" href={`/scan/${id}/findings`}>View {scan.findings.length} findings →</a>
     </p>
   </div>);

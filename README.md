@@ -4,7 +4,7 @@
 
 ▶ **Live:** https://bugfinder-creed.vercel.app/
 
-BugFinder Creed is an evidence-first bug-bounty-style assessment engine. Slice 1 (live) is Tier 1: a bounded passive scan of any public URL. Active checks (Tier 2) will require ownership verification; Tier 3 techniques (brute force, DoS, RCE exploitation, DB dumping, account bypass) are never implemented.
+BugFinder Creed is an evidence-first bug-bounty-style assessment engine. Slice 1 (live) is Tier 1; slice 2 adds persistence, re-scan diff and SARIF. Tier 1 is a bounded passive scan of any public URL. Active checks (Tier 2) will require ownership verification; Tier 3 techniques (brute force, DoS, RCE exploitation, DB dumping, account bypass) are never implemented.
 
 ## What a scan returns
 - **Provenance** — scan ID, timestamp, ruleset version, target requests used vs budget
@@ -21,19 +21,25 @@ Live data, fetched fresh per scan: Cloudflare DoH, RDAP, crt.sh CT logs (SSLMate
 ## Safety design
 SSRF-hardened egress choke-point: http/https + ports 80/443 only, embedded credentials rejected, private/loopback/link-local/cloud-metadata IPs blocked (incl. encoded & IPv4-mapped forms), all resolved addresses and every redirect hop re-validated, 2 MB / 10 s caps, ≤12 target requests, identifying User-Agent, 10 scans/hour/IP. No crawling, parameter testing or exposed-file probing in Tier 1.
 
-Known slice-1 limits: scans run synchronously in the API route; reports persist only in the visitor's browser; DNS is resolve-validated but not yet IP-pinned (narrow rebinding TOCTOU window — pinning lands with the isolated worker); no AI in this slice by design.
+Known limits: scans run synchronously in the API route; DNS is resolve-validated but not yet IP-pinned (narrow rebinding TOCTOU window — pinning lands with the isolated worker); no AI yet by design.
+
+## Persistence, re-scan diff, SARIF (slice 2)
+Set `DATABASE_URL` (Neon Postgres connection string) in the deployment environment to enable server-side report storage; the `scans` table is created idempotently on first use. Without it, the app works exactly as slice 1 — reports live only in the visitor's browser and the UI says so.
+- **Private-by-link**: scan ids are 24 hex chars (96 bits, unguessable); there is no listing endpoint or public gallery. Anyone with a report link can view it — don't share scans of sensitive targets. Only the already-redacted report JSON is stored (no raw bodies, no unmasked secrets), capped at 512 KB per report.
+- **Re-scan diff**: a saved scan is diffed against the previous recorded scan of the same host by finding fingerprint — new / no longer observed ("fixed" = not seen in the newer passive scan, not proof of remediation) / still open / changed severity-or-confidence.
+- **SARIF**: every report downloads as SARIF 2.1.0 (one rule per check, CWE helpUri/tags, level mapping critical/high=error, medium=warning, low/info=note, fingerprint + confidence in properties) alongside JSON/Markdown.
 
 ## Run locally
 ```bash
 npm install
-npm test        # 22 unit tests: SSRF policy, header/CSP/cookie/CORS rules, context-aware secrets, fingerprinting, surface extraction, inventories
+npm test        # 35 unit tests: SSRF policy, header/CSP/cookie/CORS rules, context-aware secrets, fingerprinting, surface extraction, inventories, re-scan diff, SARIF, scan-id validation
 npm run build && npm start
 ```
 Note: the scanner correctly refuses hosts resolving to private/reserved ranges — in sandboxes with fake-IP DNS (198.18.0.0/15) live scans will be blocked by policy.
 
 ## Roadmap
 1. ✅ Tier 1 passive engine + deep routes + exports (JSON/Markdown)
-2. Neon persistence, finding fingerprints, re-scan diff, SARIF
+2. ✅ Neon persistence (private-by-link), re-scan diff, SARIF export
 3. Ownership verification (DNS TXT / well-known file), scope engine, Turnstile, OAuth
 4. Tier 2 active checks for verified targets (XSS canary, SQLi differential, exposed files, curated Nuclei subset)
 5. ML triage + DL response classifier — only if they beat rules baselines on held-out labelled data

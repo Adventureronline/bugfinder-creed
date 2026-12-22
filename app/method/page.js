@@ -12,8 +12,9 @@ export default function Method() {
       <li>No exposed-file probing, crawling, parameter testing or authenticated access in Tier 1 — those are Tier 2 and will require ownership verification (DNS TXT / well-known file).</li>
       <li>Brute force, DoS, RCE exploitation, database dumping and account bypass are never implemented.</li>
       <li>Discovered subdomains are listed, never scanned. Discovery is not authorization.</li>
-      <li>Rate limit: 10 scans/hour/IP. Results live only in your browser in this slice.</li>
-      <li>Known slice-1 limit: DNS is resolve-validated before fetch, but the connection is not yet IP-pinned, so a fast-rebinding host retains a narrow TOCTOU window. Pinning lands with the isolated worker.</li></ul></div>
+      <li>Rate limit: 10 scans/hour/IP.</li>
+      <li>Persistence (slice 2): when configured, the redacted report is stored server-side under an unguessable id — private-by-link, no public gallery or listing. Anyone with the link can view it, so don&apos;t share scans of sensitive targets. Re-scans diff against the previous recorded scan of the same host by finding fingerprint; &ldquo;fixed&rdquo; means not observed in the newer scan, not proof of remediation. Without server persistence, reports live only in your browser. SARIF 2.1.0 export is available on every report.</li>
+      <li>Known limit: DNS is resolve-validated before fetch, but the connection is not yet IP-pinned, so a fast-rebinding host retains a narrow TOCTOU window. Pinning lands with the isolated worker.</li></ul></div>
     <div className="card"><h3>Attribution</h3><p className="muted">Vulnerability data: OSV (per-source licences, incl. CC-BY 4.0 GHSA data) · CISA KEV (CC0) · EPSS by FIRST.org · DNS via Cloudflare 1.1.1.1 DoH · RDAP via rdap.org · CT data via crt.sh / Cert Spotter by SSLMate (fallback). This product is not endorsed by any of these providers. Non-commercial portfolio project.</p></div>
   </div>);
 }

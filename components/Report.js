@@ -3,10 +3,21 @@ import { useEffect, useState } from "react";
 export function useScan(id) {
   const [scan, setScan] = useState(null); const [missing, setMissing] = useState(false);
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(`bfc-scan-${id}`);
-      if (raw) setScan(JSON.parse(raw)); else setMissing(true);
-    } catch { setMissing(true); }
+    let cancelled = false;
+    (async () => {
+      // Server first (shareable persisted reports), then this browser's
+      // local copy (slice-1 scans and unpersisted reports).
+      try {
+        const r = await fetch(`/api/scan/${encodeURIComponent(id)}`);
+        if (r.ok) { const data = await r.json(); if (!cancelled) setScan(data); return; }
+      } catch { /* fall through to local copy */ }
+      if (cancelled) return;
+      try {
+        const raw = localStorage.getItem(`bfc-scan-${id}`);
+        if (raw) setScan(JSON.parse(raw)); else setMissing(true);
+      } catch { setMissing(true); }
+    })();
+    return () => { cancelled = true; };
   }, [id]);
   return { scan, missing };
 }
@@ -18,8 +29,8 @@ export function Tabs({ id, on }) {
     <a href="/">New scan</a></div>);
 }
 export function Missing() {
-  return (<div className="card"><h2>Report not in this browser</h2>
-    <p className="muted">Slice 1 stores reports only in the browser that ran the scan (no server persistence yet). Run the scan again from the home page.</p>
+  return (<div className="card"><h2>Report not found</h2>
+    <p className="muted">This scan is not stored server-side and is not in this browser. Older slice-1 reports lived only in the browser that ran them. Run the scan again from the home page.</p>
     <a className="btn" href="/">Run a scan</a></div>);
 }
 export function FindingCard({ f }) {
@@ -56,6 +67,8 @@ export function toMarkdown(scan) {
   if (scan.profile?.tech?.length) lines.push(``, `## Technology fingerprint`, ...scan.profile.tech.map((t) => `- ${t.name} — ${t.evidence}`));
   if (scan.profile?.dns) { const d = scan.profile.dns; lines.push(``, `## DNS observed`, `- A: ${d.a.join(", ") || "—"}`, `- AAAA: ${d.aaaa.join(", ") || "—"}`, `- NS: ${d.ns.join(", ") || "—"}`, `- MX: ${d.mx.join(", ") || "—"}`, `- SPF: ${d.spf || "—"}`, `- DMARC: ${d.dmarc || "—"}`, `- CAA: ${d.caa.join("; ") || "—"}`); }
   if (scan.surface) { const sf = scan.surface; lines.push(``, `## Attack surface (observed, not probed)`, `- Subdomains (CT${sf.subdomainSource ? ` via ${sf.subdomainSource}` : ""}${sf.subdomainPartial ? ", first page / partial" : ""}): showing ${sf.subdomains.length}${sf.subdomainTotal > sf.subdomains.length ? ` of ${sf.subdomainTotal}` : ""}`, `- API-like endpoints: ${sf.endpoints.join(", ") || "none observed"}`, `- Resource hosts: ${(sf.externalHosts || []).map((h) => `${h.host} (${h.kind}×${h.count})`).join(", ") || "—"}`, `- Internal path samples (showing ${(sf.internalPaths || []).length} of ${sf.internalPathTotal ?? (sf.internalPaths || []).length}): ${(sf.internalPaths || []).join(", ") || "—"}`); }
+  if (scan.diff) { const d = scan.diff; lines.push(``, `## Since last recorded scan of ${d.host || "this host"} (${d.previousStartedAt || "earlier"})`, `- New: ${d.counts.new} · No longer observed ("fixed"): ${d.counts.fixed} · Still open: ${d.counts.stillOpen} · Changed severity/confidence: ${d.counts.changed}`, ...d.new.map((f) => `- NEW [${f.severity}/${f.confidence}] ${f.title}`), ...d.fixed.map((f) => `- NO LONGER OBSERVED [${f.severity}/${f.confidence}] ${f.title}`), `- ${d.note}`); }
+  else if (scan.firstRecorded) lines.push(``, `## Re-scan diff`, `- First recorded scan of this host — re-scan later to see what changed.`);
   lines.push(``, `## Checks that ran clean`, ...scan.negatives.map((n) => `- ${n}`));
   return lines.join("\n");
 }
