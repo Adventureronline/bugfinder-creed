@@ -32,6 +32,9 @@ test("URL policy: credentials, schemes, ports, internal hosts rejected", () => {
 test("registrable domain", () => {
   assert.equal(registrableDomain("www.example.com"), "example.com");
   assert.equal(registrableDomain("a.b.example.co.uk"), "example.co.uk");
+  assert.equal(registrableDomain("vignan.ac.in"), "vignan.ac.in");
+  assert.equal(registrableDomain("www.vignan.ac.in"), "vignan.ac.in");
+  assert.equal(registrableDomain("bugfinder-creed.vercel.app"), "bugfinder-creed.vercel.app");
 });
 
 test("headers: hardened response yields no findings", () => {
