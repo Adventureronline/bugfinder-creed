@@ -3182,3 +3182,231 @@ test("4B lab routes: vuln/safe login + transfer shapes", async () => {
   const unauthSafe = await transferSafe.GET(new Request("https://lab.example.com/lab/transfer-safe"));
   assert.equal(unauthSafe.status, 401);
 });
+
+// ---- Phase 4C team workspaces ------------------------------------------
+import {
+  createWorkspaceService, generateWorkspaceToken, hashWorkspaceToken,
+  isWorkspaceTokenFormat, tokenDisplayPrefix, permissionsFor, roleAtLeast,
+  reportSummary, monitorSummary, MAX_WORKSPACES_PER_IP_PER_DAY,
+} from "../lib/workspaces.js";
+
+function mockWorkspaceStore() {
+  const workspaces = new Map(), members = new Map(), items = new Map(), activity = [];
+  return {
+    workspaces, members, items, activity,
+    async countCreatedByIpSince(ipHash) {
+      return [...workspaces.values()].filter((w) => w.creator_ip_hash === ipHash).length;
+    },
+    async insertWorkspace(row) { workspaces.set(row.id, { ...row }); return workspaces.get(row.id); },
+    async deleteWorkspace(id) { workspaces.delete(id); },
+    async getWorkspace(id) { return workspaces.get(id) || null; },
+    async insertMember(row) { members.set(row.id, { ...row }); return members.get(row.id); },
+    async getMemberByTokenHash(h) { return [...members.values()].find((m) => m.token_hash === h) || null; },
+    async listMembers(ws) { return [...members.values()].filter((m) => m.workspace_id === ws); },
+    async getMember(ws, id) { const m = members.get(id); return m && m.workspace_id === ws ? m : null; },
+    async revokeMember(ws, id) { members.get(id).revoked = true; return members.get(id); },
+    async insertItem(row) { items.set(row.id, { ...row }); return items.get(row.id); },
+    async listItems(ws) { return [...items.values()].filter((i) => i.workspace_id === ws).reverse(); },
+    async findItem(ws, kind, ref) {
+      return [...items.values()].find((i) => i.workspace_id === ws && i.kind === kind && i.ref_id === ref) || null;
+    },
+    async getItem(ws, id) { const i = items.get(id); return i && i.workspace_id === ws ? i : null; },
+    async deleteItem(ws, id) { items.delete(id); },
+    async insertActivity(row) { activity.push({ ...row }); return row; },
+    async listActivity(ws, limit = 50) {
+      return activity.filter((a) => a.workspace_id === ws).slice(-limit).reverse();
+    },
+  };
+}
+
+const WS_SCAN_ID = "a".repeat(24), WS_TIER2_ID = "b".repeat(24), WS_MONITOR_ID = "c".repeat(24);
+function mockSummary(kind, refId) {
+  if (kind === "scan" && refId === WS_SCAN_ID)
+    return reportSummary(kind, refId, {
+      target: { host: "example.com" }, startedAt: "2026-12-22T10:00:00Z",
+      rulesetVersion: "tier1-0.4.0",
+      findings: [{ severity: "high" }, { severity: "low" }, { severity: "low" }],
+    });
+  if (kind === "tier2" && refId === WS_TIER2_ID)
+    return reportSummary(kind, refId, {
+      target: { host: "example.com" }, findings: [{ severity: "critical" }],
+    });
+  if (kind === "monitor" && refId === WS_MONITOR_ID)
+    return monitorSummary(refId, {
+      host: "example.com", url: "https://example.com/", active: true,
+      cadence_hours: 24, last_run_at: null, last_scan_id: null, last_diff: null,
+    });
+  return null;
+}
+
+async function workspaceFixture() {
+  const store = mockWorkspaceStore();
+  const audits = [];
+  const svc = createWorkspaceService({
+    store, summaryFn: async (k, r) => mockSummary(k, r),
+    auditFn: async (...a) => audits.push(a),
+    nowFn: () => Date.parse("2026-12-22T12:00:00Z"),
+  });
+  const created = await svc.createWorkspace(
+    { name: "Acme security", ownerLabel: "Adventurer" }, { ip: "1.2.3.4", requestId: "req-ws" });
+  assert.equal(created.ok, true, JSON.stringify(created));
+  const wsId = created.workspace.id, ownerToken = created.ownerToken;
+  const member = await svc.inviteMember(wsId, ownerToken, { role: "member", label: "Priya" });
+  const viewer = await svc.inviteMember(wsId, ownerToken, { role: "viewer", label: "Sam" });
+  assert.equal(member.ok, true); assert.equal(viewer.ok, true);
+  return { store, svc, audits, created, wsId, ownerToken, member, viewer };
+}
+
+test("4C workspaces: create shows owner token once, hash-only storage", async () => {
+  const { store, svc, audits, created, wsId, ownerToken } = await workspaceFixture();
+  assert.ok(isWorkspaceTokenFormat(ownerToken));
+  assert.equal(created.me.role, "owner");
+  assert.equal(created.permissions.inviteMembers, true);
+  const ownerRow = [...store.members.values()].find((m) => m.role === "owner");
+  assert.equal(ownerRow.token_hash, hashWorkspaceToken(ownerToken));
+  assert.equal(ownerRow.prefix, tokenDisplayPrefix(ownerToken));
+  assert.ok(!JSON.stringify([...store.members.values()]).includes(ownerToken), "raw token never stored");
+  assert.ok(!JSON.stringify(audits).includes(ownerToken), "raw token never audited");
+  assert.ok(!JSON.stringify(created.me).includes("token_hash"));
+  assert.ok(!JSON.stringify(created.workspace).includes("creator_ip_hash"));
+  // Validation + creation cap + no-DB honesty.
+  assert.equal((await svc.createWorkspace({ name: "" })).status, 400);
+  assert.equal((await svc.createWorkspace({ name: 42 })).status, 400);
+  const capped = createWorkspaceService({ store: mockWorkspaceStore(), auditFn: async () => {} });
+  for (let i = 0; i < MAX_WORKSPACES_PER_IP_PER_DAY; i++)
+    assert.equal((await capped.createWorkspace({ name: `ws${i}` }, { ip: "9.9.9.9" })).ok, true);
+  assert.equal((await capped.createWorkspace({ name: "one too many" }, { ip: "9.9.9.9" })).status, 429);
+  assert.equal((await capped.createWorkspace({ name: "other ip" }, { ip: "8.8.8.8" })).ok, true);
+  const noDb = createWorkspaceService({ store: null });
+  assert.equal((await noDb.createWorkspace({ name: "x" })).status, 503);
+  assert.equal((await noDb.getWorkspace(wsId, ownerToken)).status, 503);
+  // Permissions matrix primitives.
+  assert.equal(roleAtLeast("owner", "member"), true);
+  assert.equal(roleAtLeast("viewer", "member"), false);
+  assert.deepEqual(permissionsFor("viewer"),
+    { read: true, addItems: false, removeItems: false, inviteMembers: false, revokeMembers: false });
+  assert.equal(permissionsFor("member").inviteMembers, false);
+});
+
+test("4C workspaces: role matrix — viewer read-only, member items, owner members", async () => {
+  const { svc, wsId, ownerToken, member, viewer } = await workspaceFixture();
+  // Everyone can read.
+  for (const [token, role] of [[ownerToken, "owner"], [member.memberToken, "member"], [viewer.memberToken, "viewer"]]) {
+    const dash = await svc.getWorkspace(wsId, token);
+    assert.equal(dash.ok, true, role);
+    assert.equal(dash.me.role, role);
+    assert.equal(dash.members.length, 3);
+    assert.ok(!JSON.stringify(dash).includes("token_hash"), "hashes never leave the service");
+  }
+  // Viewer cannot add/remove items or invite/revoke.
+  const viewerAdd = await svc.addItem(wsId, viewer.memberToken, { kind: "scan", refId: WS_SCAN_ID });
+  assert.equal(viewerAdd.status, 403); assert.match(viewerAdd.error, /viewer/);
+  assert.equal((await svc.inviteMember(wsId, viewer.memberToken, { role: "viewer" })).status, 403);
+  assert.equal((await svc.revokeMember(wsId, viewer.memberToken, member.member.id)).status, 403);
+  // Member can add items but cannot invite/revoke.
+  const added = await svc.addItem(wsId, member.memberToken,
+    { kind: "scan", refId: WS_SCAN_ID, label: "Homepage scan" });
+  assert.equal(added.ok, true, JSON.stringify(added));
+  assert.equal(added.item.summary.host, "example.com");
+  assert.equal(added.item.summary.findingCounts.high, 1);
+  assert.equal(added.item.summary.href, `/scan/${WS_SCAN_ID}`);
+  assert.equal(added.item.addedByLabel, "Priya");
+  assert.equal((await svc.inviteMember(wsId, member.memberToken, { role: "viewer" })).status, 403);
+  assert.equal((await svc.revokeMember(wsId, member.memberToken, viewer.member.id)).status, 403);
+  assert.equal((await svc.removeItem(wsId, viewer.memberToken, added.item.id)).status, 403);
+  // Owner can invite + revoke; revoked token dies immediately.
+  const extra = await svc.inviteMember(wsId, ownerToken, { role: "viewer", label: "Temp" });
+  assert.equal(extra.ok, true);
+  assert.equal((await svc.getWorkspace(wsId, extra.memberToken)).ok, true);
+  const revoked = await svc.revokeMember(wsId, ownerToken, extra.member.id);
+  assert.equal(revoked.ok, true); assert.equal(revoked.member.revoked, true);
+  assert.equal((await svc.getWorkspace(wsId, extra.memberToken)).status, 403);
+  assert.equal((await svc.revokeMember(wsId, ownerToken, extra.member.id)).alreadyRevoked, true);
+  // Member removes the item they added.
+  assert.equal((await svc.removeItem(wsId, member.memberToken, added.item.id)).ok, true);
+  assert.equal((await svc.listItems(wsId, viewer.memberToken)).items.length, 0);
+});
+
+test("4C workspaces: items attach/list/delete with joined summaries", async () => {
+  const { svc, wsId, ownerToken, member } = await workspaceFixture();
+  for (const [kind, refId] of [["scan", WS_SCAN_ID], ["tier2", WS_TIER2_ID], ["monitor", WS_MONITOR_ID]])
+    assert.equal((await svc.addItem(wsId, ownerToken, { kind, refId })).ok, true, kind);
+  const listed = await svc.listItems(wsId, member.memberToken);
+  assert.equal(listed.items.length, 3);
+  const byKind = Object.fromEntries(listed.items.map((i) => [i.kind, i]));
+  assert.equal(byKind.scan.summary.totalFindings, 3);
+  assert.equal(byKind.tier2.summary.findingCounts.critical, 1);
+  assert.equal(byKind.tier2.summary.href, `/tier2/${WS_TIER2_ID}`);
+  assert.equal(byKind.monitor.summary.cadenceHours, 24);
+  assert.equal(byKind.monitor.summary.href, "/monitor");
+  // Duplicate, dangling, malformed and unknown-kind attaches refused.
+  assert.equal((await svc.addItem(wsId, ownerToken, { kind: "scan", refId: WS_SCAN_ID })).status, 409);
+  assert.equal((await svc.addItem(wsId, ownerToken, { kind: "scan", refId: "d".repeat(24) })).status, 404);
+  assert.equal((await svc.addItem(wsId, ownerToken, { kind: "scan", refId: "not-hex!" })).status, 400);
+  assert.equal((await svc.addItem(wsId, ownerToken, { kind: "note", refId: WS_SCAN_ID })).status, 400);
+  // Delete: unknown item 404, real item removed, report itself untouched.
+  assert.equal((await svc.removeItem(wsId, ownerToken, "e".repeat(24))).status, 404);
+  assert.equal((await svc.removeItem(wsId, ownerToken, byKind.monitor.id)).ok, true);
+  assert.equal((await svc.listItems(wsId, ownerToken)).items.length, 2);
+  // Cross-workspace item/member ids are not reachable.
+  const other = await svc.createWorkspace({ name: "Other" }, { ip: "3.3.3.3" });
+  assert.equal((await svc.removeItem(other.workspace.id, other.ownerToken, byKind.scan.id)).status, 404);
+  assert.equal((await svc.revokeMember(other.workspace.id, other.ownerToken, member.member.id)).status, 404);
+});
+
+test("4C workspaces: unknown vs wrong vs revoked token identical; last owner protected", async () => {
+  const { svc, wsId, ownerToken, created } = await workspaceFixture();
+  const wrong = generateWorkspaceToken();
+  const flipped = ownerToken.slice(0, -1) + (ownerToken.endsWith("0") ? "1" : "0");
+  const denials = [];
+  for (const [id, token] of [
+    ["f".repeat(24), ownerToken],           // unknown workspace
+    [wsId, wrong],                          // wrong token
+    [wsId, flipped],                        // near-miss token
+    [wsId, null], [wsId, ""], [wsId, "garbage"],
+    ["not-an-id", ownerToken],
+  ]) denials.push(await svc.getWorkspace(id, token));
+  for (const d of denials) {
+    assert.equal(d.ok, false);
+    assert.equal(d.status, 403);
+    assert.equal(d.error, denials[0].error, "identical denial — no oracle");
+  }
+  // Token from another workspace does not open this one.
+  const other = await svc.createWorkspace({ name: "Other" }, { ip: "4.4.4.4" });
+  assert.equal((await svc.getWorkspace(wsId, other.ownerToken)).error, denials[0].error);
+  // Last owner cannot be revoked, even by themselves.
+  const lastOwner = await svc.revokeMember(wsId, ownerToken, created.me.id);
+  assert.equal(lastOwner.status, 409);
+  assert.match(lastOwner.error, /last active owner/);
+  // Invite a second owner, then the first can be revoked.
+  const coOwner = await svc.inviteMember(wsId, ownerToken, { role: "owner", label: "Co-owner" });
+  assert.equal(coOwner.ok, true);
+  assert.equal((await svc.revokeMember(wsId, coOwner.memberToken, created.me.id)).ok, true);
+  assert.equal((await svc.getWorkspace(wsId, ownerToken)).status, 403);
+  assert.equal((await svc.getWorkspace(wsId, coOwner.memberToken)).me.role, "owner");
+  // Bad invite role refused.
+  assert.equal((await svc.inviteMember(wsId, coOwner.memberToken, { role: "admin" })).status, 400);
+});
+
+test("4C workspaces: activity log records actions without secrets", async () => {
+  const { store, svc, wsId, ownerToken, member, viewer } = await workspaceFixture();
+  await svc.addItem(wsId, member.memberToken, { kind: "scan", refId: WS_SCAN_ID });
+  const dash = await svc.getWorkspace(wsId, viewer.memberToken);
+  const actions = dash.activity.map((a) => a.action);
+  for (const expected of ["workspace.create", "member.invite", "item.add"])
+    assert.ok(actions.includes(expected), `activity has ${expected}`);
+  const add = dash.activity.find((a) => a.action === "item.add");
+  assert.equal(add.actorLabel, "Priya");
+  assert.match(add.detail, /example\.com/);
+  const blob = JSON.stringify(dash.activity) + JSON.stringify(store.activity);
+  for (const secret of [ownerToken, member.memberToken, viewer.memberToken])
+    assert.ok(!blob.includes(secret), "activity never carries tokens");
+  assert.ok(!blob.includes("token_hash"));
+  // UI + nav contract.
+  const page = readFileSync(new URL("../app/workspaces/page.js", import.meta.url), "utf8");
+  assert.match(page, /bfc-workspaces/);
+  assert.match(page, /\/api\/workspaces/);
+  assert.match(page, /RoleBadge/);
+  const layout = readFileSync(new URL("../app/layout.js", import.meta.url), "utf8");
+  assert.match(layout, /href="\/workspaces"/);
+});
