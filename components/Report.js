@@ -40,7 +40,8 @@ export function FindingCard({ f }) {
       <span className="badge">{f.cwe}</span>
       {f.kev && <span className="badge sev-high">CISA KEV: actively exploited</span>}
       {f.epss && <span className="badge">EPSS {(f.epss.epss * 100).toFixed(1)}%</span>}
-      <span className="badge">{f.bountyEligibility === "usually-out-of-scope" ? "bounty: usually out of scope" : `bounty: ${f.bountyEligibility}`}</span></div>
+      <span className="badge">{f.bountyEligibility === "usually-out-of-scope" ? "bounty: usually out of scope" : `bounty: ${f.bountyEligibility}`}</span>
+      {f.triage && <span className="badge" title={`Model ${f.triage.modelVersion} (${f.triage.mode}). Reorders within confidence class only; never creates, deletes or severity-changes findings. See /models.`}>ML triage: {Math.round(f.triage.probability * 100)}% likely true positive{f.triage.mode === "shadow" ? " (shadow — ordering unchanged)" : " (reorders within confidence class only)"}</span>}</div>
     <h3>{f.id} · {f.title}</h3>
     <p className="mono muted">{f.url} · rule {f.checkId} · fingerprint {f.fingerprint}</p>
     <p><strong>Evidence</strong></p><div className="evidence">{f.evidence}</div>
@@ -63,7 +64,7 @@ export function toMarkdown(scan) {
   const lines = [`# BugFinder Creed — Tier 1 passive report`, ``,
     `- Target: ${scan.target.finalUrl}`, `- Scan: ${scan.id} · ${scan.startedAt} · ruleset ${scan.rulesetVersion}`,
     `- Requests to target: ${scan.requestsUsed}/${scan.requestBudget}`, ``, `## Coverage`, ...scan.coverage.map((c) => `- ${c}`), ``, `## Findings`];
-  for (const f of scan.findings) lines.push(``, `### ${f.id} ${f.title}`, `- Severity: ${f.severity} · Confidence: ${f.confidence} · ${f.cwe} · bounty: ${f.bountyEligibility}`, `- Evidence: ${f.evidence}`, `- Impact: ${f.impact}`, `- Remediation: ${f.remediation}`);
+  for (const f of scan.findings) lines.push(``, `### ${f.id} ${f.title}`, `- Severity: ${f.severity} · Confidence: ${f.confidence} · ${f.cwe} · bounty: ${f.bountyEligibility}`, ...(f.triage ? [`- ML triage: ${Math.round(f.triage.probability * 100)}% likely true positive (${f.triage.modelVersion}, ${f.triage.mode}; reorders within confidence class only — see /models)`] : []), `- Evidence: ${f.evidence}`, `- Impact: ${f.impact}`, `- Remediation: ${f.remediation}`);
   if (scan.profile?.tech?.length) lines.push(``, `## Technology fingerprint`, ...scan.profile.tech.map((t) => `- ${t.name} — ${t.evidence}`));
   if (scan.profile?.dns) { const d = scan.profile.dns; lines.push(``, `## DNS observed`, `- A: ${d.a.join(", ") || "—"}`, `- AAAA: ${d.aaaa.join(", ") || "—"}`, `- NS: ${d.ns.join(", ") || "—"}`, `- MX: ${d.mx.join(", ") || "—"}`, `- SPF: ${d.spf || "—"}`, `- DMARC: ${d.dmarc || "—"}`, `- CAA: ${d.caa.join("; ") || "—"}`); }
   if (scan.surface) { const sf = scan.surface; lines.push(``, `## Attack surface (observed, not probed)`, `- Subdomains (CT${sf.subdomainSource ? ` via ${sf.subdomainSource}` : ""}${sf.subdomainPartial ? ", first page / partial" : ""}): showing ${sf.subdomains.length}${sf.subdomainTotal > sf.subdomains.length ? ` of ${sf.subdomainTotal}` : ""}`, `- API-like endpoints: ${sf.endpoints.join(", ") || "none observed"}`, `- Resource hosts: ${(sf.externalHosts || []).map((h) => `${h.host} (${h.kind}×${h.count})`).join(", ") || "—"}`, `- Internal path samples (showing ${(sf.internalPaths || []).length} of ${sf.internalPathTotal ?? (sf.internalPaths || []).length}): ${(sf.internalPaths || []).join(", ") || "—"}`); }

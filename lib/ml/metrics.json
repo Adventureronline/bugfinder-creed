@@ -1,0 +1,222 @@
+{
+  "modelVersion": "triage-lr-0.1.0",
+  "dataset": {
+    "kind": "fixture-family synthetic evidence signals, labels by construction (paired vulnerable/fixed templates) — NOT field data",
+    "seed": 20261222,
+    "instances": 768,
+    "instancesPerFamily": 48,
+    "families": [
+      "xss-search-reflection",
+      "xss-attribute-context",
+      "sqli-error-based",
+      "sqli-boolean-differential",
+      "open-redirect-param",
+      "exposed-env-file",
+      "exposed-git-backup",
+      "csp-unsafe-inline",
+      "secret-in-js-bundle",
+      "cookie-session-flags",
+      "cors-origin-reflection",
+      "tls-certificate",
+      "lib-version-cve",
+      "header-hygiene",
+      "dns-email-auth",
+      "dirlist-verbose-error"
+    ],
+    "positives": 405,
+    "negatives": 363,
+    "hardNegatives": 130,
+    "sha256": "ee4241084adf2cded504d77f6c6a560546f0a9611cf2ec1e7d2ef6474dd5e6fe"
+  },
+  "split": {
+    "method": "family-held-out: whole fixture templates in train XOR test (no random-row leakage)",
+    "trainFamilies": [
+      "cookie-session-flags",
+      "csp-unsafe-inline",
+      "dirlist-verbose-error",
+      "dns-email-auth",
+      "header-hygiene",
+      "lib-version-cve",
+      "open-redirect-param",
+      "sqli-boolean-differential",
+      "sqli-error-based",
+      "tls-certificate",
+      "xss-search-reflection"
+    ],
+    "testFamilies": [
+      "cors-origin-reflection",
+      "exposed-env-file",
+      "exposed-git-backup",
+      "secret-in-js-bundle",
+      "xss-attribute-context"
+    ],
+    "trainInstances": 528,
+    "testInstances": 240,
+    "testPositives": 127,
+    "testNegatives": 113
+  },
+  "features": [
+    "severityScore",
+    "confidenceScore",
+    "evidenceStrength",
+    "corroboration",
+    "baselineSimilarity",
+    "contextRisk",
+    "repetition",
+    "contentDiffRatio",
+    "publicByDesign",
+    "mitigationSignal",
+    "statusAnomaly",
+    "evidenceLength",
+    "urlParamPresent",
+    "pathDepth",
+    "bountyEligible",
+    "kev",
+    "epss"
+  ],
+  "heldOut": {
+    "logisticRegression": {
+      "auc": 0.9548,
+      "precisionAt10": 1,
+      "precisionAt20": 1,
+      "precision": 0.952,
+      "recall": 0.937,
+      "f1": 0.9444,
+      "brier": 0.0588,
+      "confusion": {
+        "tp": 119,
+        "fp": 6,
+        "tn": 107,
+        "fn": 8
+      }
+    },
+    "mlp": {
+      "auc": 0.9566,
+      "precisionAt10": 1,
+      "precisionAt20": 1,
+      "precision": 0.9297,
+      "recall": 0.937,
+      "f1": 0.9333,
+      "brier": 0.0604,
+      "confusion": {
+        "tp": 119,
+        "fp": 9,
+        "tn": 104,
+        "fn": 8
+      }
+    },
+    "baseline": {
+      "auc": 0.7976,
+      "precisionAt10": 0.9,
+      "precisionAt20": 0.8,
+      "precision": 0.6029,
+      "recall": 0.9921,
+      "f1": 0.75,
+      "brier": 0.2313,
+      "confusion": {
+        "tp": 126,
+        "fp": 83,
+        "tn": 30,
+        "fn": 1
+      }
+    }
+  },
+  "failures": {
+    "falsePositives": [
+      {
+        "family": "xss-attribute-context",
+        "checkId": "tier2.xss.reflected",
+        "severity": "high",
+        "confidence": "confirmed",
+        "label": 0,
+        "hardNegative": false,
+        "probability": 0.9323
+      },
+      {
+        "family": "secret-in-js-bundle",
+        "checkId": "secret.pattern",
+        "severity": "high",
+        "confidence": "probable",
+        "label": 0,
+        "hardNegative": false,
+        "probability": 0.9091
+      },
+      {
+        "family": "secret-in-js-bundle",
+        "checkId": "secret.pattern",
+        "severity": "high",
+        "confidence": "confirmed",
+        "label": 0,
+        "hardNegative": false,
+        "probability": 0.8817
+      },
+      {
+        "family": "secret-in-js-bundle",
+        "checkId": "secret.pattern",
+        "severity": "high",
+        "confidence": "probable",
+        "label": 0,
+        "hardNegative": false,
+        "probability": 0.8604
+      },
+      {
+        "family": "secret-in-js-bundle",
+        "checkId": "secret.pattern",
+        "severity": "critical",
+        "confidence": "probable",
+        "label": 0,
+        "hardNegative": false,
+        "probability": 0.8603
+      }
+    ],
+    "falseNegatives": [
+      {
+        "family": "secret-in-js-bundle",
+        "checkId": "secret.pattern",
+        "severity": "high",
+        "confidence": "informational",
+        "label": 1,
+        "hardNegative": false,
+        "probability": 0.0188
+      },
+      {
+        "family": "cors-origin-reflection",
+        "checkId": "cors.reflected-credentials",
+        "severity": "medium",
+        "confidence": "probable",
+        "label": 1,
+        "hardNegative": false,
+        "probability": 0.0233
+      },
+      {
+        "family": "secret-in-js-bundle",
+        "checkId": "secret.pattern",
+        "severity": "info",
+        "confidence": "probable",
+        "label": 1,
+        "hardNegative": false,
+        "probability": 0.0252
+      },
+      {
+        "family": "xss-attribute-context",
+        "checkId": "tier2.xss.reflected",
+        "severity": "medium",
+        "confidence": "confirmed",
+        "label": 1,
+        "hardNegative": false,
+        "probability": 0.0313
+      },
+      {
+        "family": "xss-attribute-context",
+        "checkId": "tier2.xss.reflected",
+        "severity": "high",
+        "confidence": "probable",
+        "label": 1,
+        "hardNegative": false,
+        "probability": 0.0527
+      }
+    ]
+  },
+  "decisionRule": "Pre-registered: logistic regression (primary model; MLP is comparison only) ships ACTIVE only if held-out AUC and precision@20 both beat the deterministic confidence+severity baseline; otherwise SHADOW (probability displayed, ordering unchanged). No tuning on the held-out families.",
+  "mode": "active"
+}

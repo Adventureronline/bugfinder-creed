@@ -17,6 +17,7 @@ export function Tier2Report({ report }) {
       <p className="muted">Budget used: {report.requestsUsed}/{report.requestBudget} target requests · crawled {report.crawl.pages} page(s), {report.crawl.paramsFound} parameter instance(s)
         {report.stoppedEarly ? <> · <strong>stopped early:</strong> {report.stoppedEarly}</> : null}</p>
       {report.persistenceNote && <p className="muted small">{report.persistenceNote}</p>}
+      {report.triage && <p className="muted small">{report.triage} <a href="/models">Model card</a></p>}
     </div>
     {report.findings.length === 0
       ? <div className="card"><h3>No findings from these active checks</h3><p className="muted">That means the checks below found nothing — never that the site is secure.</p></div>

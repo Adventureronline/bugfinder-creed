@@ -4,7 +4,7 @@
 
 ▶ **Live:** https://bugfinder-creed.vercel.app/
 
-BugFinder Creed is an evidence-first bug-bounty-style assessment engine. Slice 1 (live) is Tier 1; slice 2 adds persistence, re-scan diff and SARIF; slice 3 adds the ownership-verification + scope gate, and slice 4 adds Tier 2 active checks behind that gate. Tier 1 is a bounded passive scan of any public URL. Active checks (Tier 2) require ownership verification; Tier 3 techniques (brute force, DoS, RCE exploitation, DB dumping, account bypass) are never implemented.
+BugFinder Creed is an evidence-first bug-bounty-style assessment engine. Slice 1 (live) is Tier 1; slice 2 adds persistence, re-scan diff and SARIF; slice 3 adds the ownership-verification + scope gate, slice 4 adds Tier 2 active checks behind that gate, and slice 5 adds measured ML triage (reorders within confidence class only; model card at `/models`). Tier 1 is a bounded passive scan of any public URL. Active checks (Tier 2) require ownership verification; Tier 3 techniques (brute force, DoS, RCE exploitation, DB dumping, account bypass) are never implemented.
 
 ## What a scan returns
 - **Provenance** — scan ID, timestamp, ruleset version, target requests used vs budget
@@ -21,7 +21,7 @@ Live data, fetched fresh per scan: Cloudflare DoH, RDAP, crt.sh CT logs (SSLMate
 ## Safety design
 SSRF-hardened egress choke-point: http/https + ports 80/443 only, embedded credentials rejected, private/loopback/link-local/cloud-metadata IPs blocked (incl. encoded & IPv4-mapped forms), all resolved addresses and every redirect hop re-validated, 2 MB / 10 s caps, ≤12 target requests, identifying User-Agent, 10 scans/hour/IP. No crawling, parameter testing or exposed-file probing in Tier 1.
 
-Known limits: scans run synchronously in the API route; DNS is resolve-validated but not yet IP-pinned (narrow rebinding TOCTOU window — pinning lands with the isolated worker); no AI yet by design.
+Known limits: scans run synchronously in the API route; DNS is resolve-validated but not yet IP-pinned (narrow rebinding TOCTOU window — pinning lands with the isolated worker).
 
 ## Persistence, re-scan diff, SARIF (slice 2)
 Set `DATABASE_URL` (Neon Postgres connection string) in the deployment environment to enable server-side report storage; the `scans` table is created idempotently on first use. Without it, the app works exactly as slice 1 — reports live only in the visitor's browser and the UI says so.
@@ -44,10 +44,18 @@ Tier 2 active checks (slice 4) will only run behind this gate; slice 3 ships the
 - **Lab fixtures** at `/lab`: deliberately vulnerable fake pages (reflected XSS, open redirect, fake SQLi differential, fake exposed `/lab/.env`) each with a fixed twin, labelled and noindexed, containing no real data. Run Tier 2 against `https://bugfinder-creed.vercel.app/lab` on the verified deployment host to prove confirmed-vs-clean end-to-end.
 - **Honest limits**: GET only, no authentication, no JavaScript execution, no Nuclei templates in the hosted engine — curated Nuclei ships in the self-hosted runner (slice 8), because a hosted free-tier scanner must stay inside verified-host scope and strict budgets. Clean means no findings from these checks, never "secure".
 
+## ML triage (slice 5) — measured, with the limits stated
+Findings in Tier 1 and Tier 2 reports carry `triage: { probability, modelVersion, mode }` and an "ML triage: N% likely true positive" chip. The contract is hard: the model **only reorders findings within a confidence class** (active mode) — it never creates, deletes, severity-changes, confidence-changes or promotes a finding, and that invariant is unit-tested. If it had not beaten the baseline it would ship in shadow mode (probability shown, ordering unchanged); the decision rule was fixed before training.
+- **Model**: logistic regression implemented from scratch (gradient descent, L2, train-split standardisation; `lib/ml/model.js`), plus a from-scratch 1-hidden-layer MLP (backprop) trained on the same split as a DL comparison. No ML libraries. Evidence-shape features only (severity/confidence, evidence strength, corroboration, baseline similarity, context risk, public-by-design, mitigation signal, …) — deliberately no checkId one-hot. Live findings derive the same signals from checkId + evidence text (`lib/ml/features.js`).
+- **Dataset** (`lib/ml/dataset.js`): 768 instances across 16 paired vulnerable/fixed fixture families (XSS reflection, SQLi error/boolean, open redirect, exposed .env/.git, CSP, secrets, cookies, CORS, TLS, library CVE, headers, DNS, dir-listing), labels **by construction**, 130 hard negatives (escaped reflections, public client keys, soft-404 look-alikes, literal-treatment boolean diffs, backports, nonce-ignored 'unsafe-inline'), plus built-in label noise for irreducible ambiguity. **This is synthetic fixture data, not field data** — metrics measure ranking on unseen fixture families, not real-world accuracy.
+- **Evaluation**: family-held-out split (11 families train / 5 test, whole templates held out — no random-row leakage), nothing tuned on test. Held-out: logistic regression AUC 0.955, precision@20 1.00, F1 0.944, Brier 0.059 vs deterministic confidence→severity baseline AUC 0.798, precision@20 0.80, F1 0.750, Brier 0.231; MLP AUC 0.957 (comparison only — LR was pre-registered primary and ships). Mode: **active**. Worst false positives/negatives with families are published on the model card at `/models`.
+- **Reproduce**: `npm run train:triage` regenerates `lib/ml/weights.json` + `lib/ml/metrics.json` deterministically (fixed seed, dataset SHA-256 recorded). Missing/corrupt weights degrade to the pre-slice-5 deterministic ordering with no triage field.
+
 ## Run locally
 ```bash
 npm install
-npm test        # 55 unit tests: SSRF policy, header/CSP/cookie/CORS rules, context-aware secrets, fingerprinting, surface extraction, inventories, re-scan diff, SARIF, scan-id validation, scope gate, verification token/expiry/host rules, Tier 2 canary/SQLi/redirect/exposed-file decisions, crawl filtering, budget + scope-deny short-circuit with mock fetcher
+npm test        # 64 unit tests: SSRF policy, header/CSP/cookie/CORS rules, context-aware secrets, fingerprinting, surface extraction, inventories, re-scan diff, SARIF, scan-id validation, scope gate, verification token/expiry/host rules, Tier 2 canary/SQLi/redirect/exposed-file decisions, crawl filtering, budget + scope-deny short-circuit with mock fetcher, ML dataset determinism/balance/family-split disjointness, from-scratch LR+MLP learning, metrics on known values, triage contract (never create/delete/severity-change, within-class ordering, shadow mode, graceful no-weights)
+npm run train:triage   # retrain ML triage + regenerate lib/ml/weights.json & metrics.json (deterministic)
 npm run build && npm start
 ```
 Note: the scanner correctly refuses hosts resolving to private/reserved ranges — in sandboxes with fake-IP DNS (198.18.0.0/15) live scans will be blocked by policy.
@@ -57,7 +65,7 @@ Note: the scanner correctly refuses hosts resolving to private/reserved ranges �
 2. ✅ Neon persistence (private-by-link), re-scan diff, SARIF export
 3. ✅ Ownership verification (DNS TXT / well-known file) + scope engine (Turnstile/OAuth still pending)
 4. ✅ Tier 2 active checks for verified targets (crawl, XSS canary, SQLi differential, open redirect, exposed files, lab fixtures; curated Nuclei deferred to self-hosted runner, slice 8)
-5. ML triage + DL response classifier — only if they beat rules baselines on held-out labelled data
+5. ✅ ML triage (logistic regression + MLP comparison, from scratch) — fixture-family dataset, family-held-out eval vs deterministic baseline, active only because it beat baseline AUC + precision@20; model card with failures at `/models`
 6. Policy-gated agent planner vs deterministic baseline + prompt-injection suite
 7. Grounded GenAI bounty report (Confirmed findings only), public `/eval` lab benchmark
 8. Self-hosted runner for bug-bounty-authorized testing

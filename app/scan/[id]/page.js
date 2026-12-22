@@ -26,7 +26,8 @@ export default function Overview({ params }) {
     </div>
     <div className="card"><h3>By confidence</h3>
       {["confirmed","probable","candidate","informational"].map((s) => <span key={s} className={`badge conf-${s}`}>{s}: {c[s] || 0}</span>)}
-      <p className="muted small">No aggregate security score — counts, coverage and evidence only.</p></div>
+      <p className="muted small">No aggregate security score — counts, coverage and evidence only.</p>
+      {scan.triage && <p className="muted small">{scan.triage} <a href="/models">Model card</a></p>}</div>
     <div className="card"><h3>Target profile</h3>
       <table><tbody>
         <tr><td>Final URL / status</td><td className="mono">{scan.target.finalUrl} · HTTP {scan.target.status}</td></tr>

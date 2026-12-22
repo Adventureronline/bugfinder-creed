@@ -8,6 +8,12 @@ import { isValidScanId } from "../lib/store.js";
 import { decideScope, validateVerifyHost, isSensitiveHost } from "../lib/scope.js";
 import { generateToken, hashToken, tokenMatchesHash, extractTokenCandidates, effectiveStatus, pendingExpiresAt, verifiedExpiresAt, PENDING_TTL_MS, VERIFIED_TTL_MS } from "../lib/verify.js";
 
+import { generateDataset, splitByFamily, FAMILY_NAMES } from "../lib/ml/dataset.js";
+import { extractFeatures, FEATURE_NAMES } from "../lib/ml/features.js";
+import { trainLogistic, predictLogistic, trainMlp, predictMlp } from "../lib/ml/model.js";
+import { auc, precisionAtK, confusionAt, brier, baselineScore } from "../lib/ml/evaluate.js";
+import { applyTriage, scoreFinding } from "../lib/triage.js";
+
 const H = (obj) => new Headers(obj);
 
 test("SSRF: private/reserved IPs blocked", () => {
@@ -658,4 +664,122 @@ test("tier2 engine: stops after consecutive 5xx errors", async () => {
   });
   assert.ok(n <= TIER2_LIMITS.maxConsecutiveErrors + EXPOSED_PATHS.length);
   assert.ok(report.stoppedEarly?.includes("consecutive"));
+});
+
+// --- slice 5: ML triage (measured, fixture-family dataset) ---
+
+test("ml dataset: deterministic, >=600 instances, >=12 families, balanced labels", () => {
+  const a = generateDataset();
+  const b = generateDataset();
+  assert.equal(JSON.stringify(a), JSON.stringify(b), "same seed must reproduce the dataset exactly");
+  assert.ok(a.length >= 600, `expected >=600 instances, got ${a.length}`);
+  assert.ok(FAMILY_NAMES.length >= 12);
+  assert.equal(new Set(a.map((x) => x.family)).size, FAMILY_NAMES.length);
+  const pos = a.filter((x) => x.label === 1).length;
+  assert.ok(pos / a.length > 0.35 && pos / a.length < 0.65, `label balance off: ${pos}/${a.length}`);
+  assert.ok(a.some((x) => x.hardNegative), "hard negatives must exist");
+  for (const x of a) assert.equal(extractFeatures(x).length, FEATURE_NAMES.length);
+});
+
+test("ml split: family-held-out, disjoint families, no row leakage", () => {
+  const data = generateDataset();
+  const { train, test, trainFamilies, testFamilies } = splitByFamily(data);
+  assert.equal(train.length + test.length, data.length);
+  assert.ok(testFamilies.length >= 3 && trainFamilies.length >= 3);
+  for (const f of testFamilies) assert.ok(!trainFamilies.includes(f), `${f} in both splits`);
+  assert.ok(train.every((x) => trainFamilies.includes(x.family)));
+  assert.ok(test.every((x) => testFamilies.includes(x.family)));
+  const again = splitByFamily(data);
+  assert.deepEqual(again.testFamilies, testFamilies, "split must be deterministic");
+});
+
+test("ml logistic regression: learns separable toy data", () => {
+  const X = [], y = [];
+  for (let i = 0; i < 60; i++) {
+    const label = i % 2;
+    X.push([label ? 2 + (i % 5) * 0.1 : -2 - (i % 5) * 0.1, (i % 7) * 0.05]);
+    y.push(label);
+  }
+  const model = trainLogistic(X, y, { epochs: 300 });
+  assert.ok(model.losses.at(-1) < model.losses[0], "loss must decrease");
+  assert.ok(predictLogistic(model, [3, 0]) > 0.9);
+  assert.ok(predictLogistic(model, [-3, 0]) < 0.1);
+});
+
+test("ml MLP: backprop smoke — loss decreases, separates toy data", () => {
+  const X = [], y = [];
+  for (let i = 0; i < 80; i++) {
+    const label = i % 2;
+    X.push([label ? 1.5 : -1.5, label ? 1 : -1, (i % 5) * 0.1]);
+    y.push(label);
+  }
+  const model = trainMlp(X, y, { hidden: 6, epochs: 300 });
+  assert.ok(model.losses.at(-1) < model.losses[0], `loss ${model.losses[0]} -> ${model.losses.at(-1)}`);
+  assert.ok(predictMlp(model, [2, 1, 0]) > predictMlp(model, [-2, -1, 0]));
+});
+
+test("ml metrics: known values", () => {
+  assert.equal(auc([0.9, 0.8, 0.2, 0.1], [1, 1, 0, 0]), 1);
+  assert.equal(auc([0.1, 0.2, 0.8, 0.9], [1, 1, 0, 0]), 0);
+  assert.equal(auc([0.5, 0.5], [1, 0]), 0.5); // ties
+  assert.equal(precisionAtK([0.9, 0.8, 0.7], [1, 0, 1], 2), 0.5);
+  const c = confusionAt([0.9, 0.6, 0.4, 0.1], [1, 0, 1, 0]);
+  assert.deepEqual([c.tp, c.fp, c.tn, c.fn], [1, 1, 1, 1]);
+  assert.equal(c.precision, 0.5); assert.equal(c.recall, 0.5); assert.equal(c.f1, 0.5);
+  assert.ok(Math.abs(brier([1, 0], [1, 0])) < 1e-12);
+  assert.ok(Math.abs(brier([0.5, 0.5], [1, 0]) - 0.25) < 1e-12);
+  // Baseline ordering: confidence class dominates severity.
+  assert.ok(baselineScore({ confidence: "confirmed", severity: "info" }) >
+            baselineScore({ confidence: "probable", severity: "critical" }));
+});
+
+const TRIAGE_FINDINGS = () => ([
+  { id: "F-1", checkId: "hdr.hsts.missing", severity: "low", confidence: "informational", url: "https://x.example/", evidence: "missing", bountyEligibility: "usually-out-of-scope" },
+  { id: "F-2", checkId: "secret.google-client-key", severity: "info", confidence: "informational", url: "https://x.example/", evidence: "public client key", bountyEligibility: "usually-out-of-scope" },
+  { id: "F-3", checkId: "tier2.xss.reflected", severity: "high", confidence: "confirmed", url: "https://x.example/s?q=1", evidence: "unescaped", bountyEligibility: "eligible-if-confirmed" },
+  { id: "F-4", checkId: "cors.reflected", severity: "medium", confidence: "confirmed", url: "https://x.example/", evidence: "reflected", bountyEligibility: "potentially-eligible" },
+  { id: "F-5", checkId: "lib.vulnerable-version", severity: "medium", confidence: "candidate", url: "https://x.example/", evidence: "version match, backports possible", bountyEligibility: "needs-validation" },
+]);
+
+test("triage contract: never creates/deletes/severity- or confidence-changes findings", () => {
+  const before = TRIAGE_FINDINGS();
+  const snapshot = before.map((f) => [f.id, f.severity, f.confidence]);
+  const after = applyTriage(structuredClone(before));
+  assert.equal(after.length, before.length);
+  assert.deepEqual(after.map((f) => [f.id, f.severity, f.confidence]).sort(), snapshot.sort());
+  for (const f of after) {
+    assert.ok(f.triage, "triage attached");
+    assert.ok(f.triage.probability >= 0 && f.triage.probability <= 1);
+    assert.ok(f.triage.modelVersion);
+  }
+});
+
+test("triage ordering: confidence classes never interleave; within class by probability (active)", () => {
+  const after = applyTriage(TRIAGE_FINDINGS());
+  const confOrder = { confirmed: 0, probable: 1, candidate: 2, informational: 3 };
+  for (let i = 1; i < after.length; i++)
+    assert.ok(confOrder[after[i - 1].confidence] <= confOrder[after[i].confidence],
+      "a lower confidence class must never outrank a higher one");
+  const informational = after.filter((f) => f.confidence === "informational");
+  if (informational[0].triage.mode === "active")
+    assert.ok(informational[0].triage.probability >= informational[1].triage.probability);
+});
+
+test("triage shadow mode: probability attached, deterministic ordering unchanged", () => {
+  const weights = {
+    modelVersion: "test-shadow", mode: "shadow",
+    weights: FEATURE_NAMES.map(() => 0), bias: 0,
+    scaler: { mean: FEATURE_NAMES.map(() => 0), std: FEATURE_NAMES.map(() => 1) },
+  };
+  const after = applyTriage(TRIAGE_FINDINGS(), weights);
+  // confidence -> severity order, exactly as pre-slice-5
+  assert.deepEqual(after.map((f) => f.id), ["F-3", "F-4", "F-5", "F-1", "F-2"]);
+  assert.equal(after[0].triage.mode, "shadow");
+});
+
+test("triage graceful without weights: deterministic order, no triage field", () => {
+  const after = applyTriage(TRIAGE_FINDINGS(), null);
+  assert.deepEqual(after.map((f) => f.id), ["F-3", "F-4", "F-5", "F-1", "F-2"]);
+  assert.ok(after.every((f) => !f.triage));
+  assert.equal(scoreFinding(TRIAGE_FINDINGS()[0], null), null);
 });
