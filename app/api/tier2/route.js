@@ -7,6 +7,7 @@ import { apiJson, requestId, clientIp, rateLimitInfo } from "../../../lib/api-he
 import { mintCanaryToken, hashCanaryToken, canaryConfigured } from "../../../lib/canary.js";
 import { validateWorkflowDefinition } from "../../../lib/workflow.js";
 import { validateRaceConfig } from "../../../lib/race.js";
+import { validateGraphqlDeepConfig } from "../../../lib/graphql-deep.js";
 import { getCanaryStatus, canaryStoreConfigured } from "../../../lib/canary-store.js";
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -82,6 +83,7 @@ export async function POST(req) {
     authFlow: body.checks?.authFlow === true, // Phase 4B opt-in
     workflow: body.checks?.workflow === true, // Phase 5A opt-in
     race: body.checks?.race === true, // Phase 5B opt-in
+    graphqlDeep: body.checks?.graphqlDeep === true, // Phase 5C opt-in
   };
   const idorObjects = (Array.isArray(body.idorObjects) ? body.idorObjects : []).slice(0, 10)
     .map((pair) => ({ aUrl: String(pair?.aUrl || "").slice(0, 2048), bUrl: String(pair?.bUrl || "").slice(0, 2048) }));
@@ -139,6 +141,28 @@ export async function POST(req) {
         { status: 400, requestId: rid, rateLimit: rl() });
     race = body.race;
   }
+  // Phase 5C GraphQL deep: designated endpoint + optional sensitive
+  // field path. Validated here for a clean 400; the sensitive-field
+  // VALUE is never logged/persisted/echoed (presence only).
+  let graphqlDeep;
+  if (checks.graphqlDeep) {
+    const rawDeep = body.graphqlDeep && typeof body.graphqlDeep === "object"
+      ? body.graphqlDeep : {};
+    if (JSON.stringify(rawDeep).length > 10_000)
+      return apiJson({ error: "GraphQL deep config is too large (cap 10000 characters)." },
+        { status: 400, requestId: rid, rateLimit: rl() });
+    const deepInput = {
+      ...(typeof rawDeep.url === "string" && rawDeep.url
+        ? { url: rawDeep.url.slice(0, 2048) } : {}),
+      ...(typeof rawDeep.sensitiveField === "string" && rawDeep.sensitiveField
+        ? { sensitiveField: rawDeep.sensitiveField.slice(0, 256) } : {}),
+    };
+    const validated = validateGraphqlDeepConfig(deepInput, { baseUrl: body.url });
+    if (!validated.ok)
+      return apiJson({ error: `GraphQL deep config invalid: ${validated.errors.join(" ")}` },
+        { status: 400, requestId: rid, rateLimit: rl() });
+    graphqlDeep = deepInput;
+  }
   const storedXss = body.storedXss && typeof body.storedXss === "object" ? {
     submitUrl: pathOpt(body.storedXss.submitUrl),
     listingUrl: pathOpt(body.storedXss.listingUrl),
@@ -180,7 +204,7 @@ export async function POST(req) {
       // logged/audited/persisted/echoed (report carries length only).
       resetTokenSample: typeof body.resetTokenSample === "string"
         ? body.resetTokenSample.slice(0, 512) : undefined,
-      authFlow, workflow, race,
+      authFlow, workflow, race, graphqlDeep,
     });
     const saved = await saveTier2Scan(report);
     return apiJson({

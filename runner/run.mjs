@@ -37,6 +37,7 @@ import { parseAuthHeaders } from "../lib/auth-headers.js";
 import { credentialsFromEnv, AUTH_FLOW_CREDENTIAL_ENV } from "../lib/auth-flow.js";
 import { validateWorkflowDefinition } from "../lib/workflow.js";
 import { validateRaceConfig } from "../lib/race.js";
+import { validateGraphqlDeepConfig } from "../lib/graphql-deep.js";
 import { runDomExec } from "./dom-runner.mjs";
 import { sourcesFromReport, DOM_EXEC_HONESTY } from "../lib/dom-exec.js";
 
@@ -48,7 +49,7 @@ export function parseArgs(argv) {
     storedXss: false, storedXssPost: false, domXss: false, authHardening: false,
     logoutInvalidation: false, apiFuzz: false, massAssignmentPost: false, blindSsrf: false, domExec: false,
     authFlow: false, workflow: undefined,
-    raceParams: [] };
+    raceParams: [], graphqlDeep: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--program") args.program = argv[++i];
@@ -96,6 +97,9 @@ export function parseArgs(argv) {
     else if (a === "--race-variant") args.raceVariant = argv[++i];
     else if (a === "--race-param") args.raceParams.push(argv[++i]);
     else if (a === "--race-success-includes") args.raceSuccessIncludes = argv[++i];
+    else if (a === "--graphql-deep") args.graphqlDeep = true;
+    else if (a === "--graphql-deep-path") { args.graphqlDeep = true; args.graphqlDeepPath = argv[++i]; }
+    else if (a === "--graphql-sensitive-field") { args.graphqlDeep = true; args.graphqlSensitiveField = argv[++i]; }
     else if (a === "--blind-ssrf") args.blindSsrf = true;
     else if (a === "--canary-base") { args.blindSsrf = true; args.canaryBase = argv[++i]; }
     else if (a === "--nuclei") args.nuclei = true;
@@ -199,6 +203,22 @@ Options:
                             Lab: --race-url .../lab/redeem
                             --race-expected 1 --race-param coupon=LABRACE
                             --race-param runId=<fresh-value>
+  --graphql-deep [--graphql-deep-path /graphql]
+                            GraphQL deep checks (Phase 5C, opt-in):
+                            batching (array of 5 __typename queries),
+                            field-suggestion leakage, depth-10 nested
+                            fragments, 50-alias amplification, mutation
+                            over GET (harmless __typename only — no real
+                            mutation is ever sent), APQ hash probing
+                            (note only). <=12 GraphQL requests total.
+                            --graphql-sensitive-field me.email also
+                            compares that designated field as Account A
+                            vs unauthenticated (value never recorded;
+                            designate a field that SHOULD require auth).
+                            Lab: --graphql-deep-path /lab/graphql-deep
+                            --graphql-sensitive-field me.email (safe twin
+                            /lab/graphql-deep-safe; Account A via
+                            BFC_AUTH_A="x-lab-user: alice").
   --blind-ssrf --canary-base https://bugfinder-creed.vercel.app
                             Inject signed canary URLs into URL-like params;
                             tokens minted/polled via the canary deployment
@@ -298,6 +318,7 @@ export async function runRunner(opts = {}) {
     authFlow: opts.authFlow === true,
     workflow: Boolean(opts.workflow || opts.workflowData !== undefined),
     race: Boolean(opts.raceUrl || opts.raceData !== undefined),
+    graphqlDeep: opts.graphqlDeep === true || opts.graphqlDeepData !== undefined,
   };
   // Phase 4B credentials: env only. Flags reference env var NAMES,
   // never values, so secrets stay out of shell history/process lists.
@@ -448,6 +469,41 @@ export async function runRunner(opts = {}) {
     }
   }
 
+  // --- Phase 5C GraphQL deep config (designated/detected endpoint) ---
+  let graphqlDeepDef;
+  let graphqlDeepSummary = null;
+  if (checks.graphqlDeep) {
+    const rawDeep = opts.graphqlDeepData !== undefined ? opts.graphqlDeepData : {
+      ...(opts.graphqlDeepPath ? { url: opts.graphqlDeepPath } : {}),
+      ...(opts.graphqlSensitiveField
+        ? { sensitiveField: opts.graphqlSensitiveField } : {}),
+    };
+    const targetBase = opts.target || undefined;
+    const withUrl = rawDeep && typeof rawDeep === "object" && !rawDeep.url && targetBase
+      ? { ...rawDeep, url: new URL(opts.graphqlPath || "/graphql", targetBase).toString() }
+      : rawDeep;
+    const validated = validateGraphqlDeepConfig(withUrl, { baseUrl: targetBase });
+    if (!validated.ok)
+      refusals.push(...validated.errors.map((e) => `GraphQL deep config invalid: ${e}`));
+    else {
+      graphqlDeepDef = withUrl;
+      graphqlDeepSummary = {
+        path: validated.config.path,
+        sensitiveField: validated.config.sensitiveField,
+        batchSize: validated.config.batchSize,
+        depth: validated.config.depth,
+        aliasCount: validated.config.aliasCount,
+        plannedRequests: validated.config.plannedRequests,
+        valuesStored: false,
+      };
+      if (program && validated.config.url) {
+        const d = decideProgramScope(validated.config.url, program);
+        if (!d.allowed)
+          refusals.push(`GraphQL deep endpoint (${validated.config.path}) is outside program scope: ${d.reasons.join(" ")}`);
+      }
+    }
+  }
+
   // --- gates that apply even to dry-run ---
   let decision = null;
   if (program && opts.target) {
@@ -500,6 +556,7 @@ export async function runRunner(opts = {}) {
       checks,
       workflow: workflowSummary,
       race: raceSummary,
+      graphqlDeep: graphqlDeepSummary,
     },
   } : null;
 
@@ -522,6 +579,9 @@ export async function runRunner(opts = {}) {
             : "") +
           (plan.advanced.race
             ? ` race=${plan.advanced.race.method} ${plan.advanced.race.path} count=${plan.advanced.race.count}x${plan.advanced.race.bursts} expectedMaxSuccess=${plan.advanced.race.expectedMaxSuccess} params=[${plan.advanced.race.paramNames.join(",")}] (values never shown/stored; safe test data only)`
+            : "") +
+          (plan.advanced.graphqlDeep
+            ? ` graphqlDeep=${plan.advanced.graphqlDeep.path} planned=${plan.advanced.graphqlDeep.plannedRequests}req batch=x${plan.advanced.graphqlDeep.batchSize} depth=${plan.advanced.graphqlDeep.depth} aliases=${plan.advanced.graphqlDeep.aliasCount}${plan.advanced.graphqlDeep.sensitiveField ? ` sensitiveField=${plan.advanced.graphqlDeep.sensitiveField}` : ""} (read-only shapes, no real mutation; values never shown/stored)`
             : "") +
           (seedNotes.length ? `; ${seedNotes.join("; ")}` : ""));
     log(`Identification: User-Agent "${plan.identification.userAgent}"` +
@@ -588,6 +648,7 @@ export async function runRunner(opts = {}) {
       method: opts.storedXssPost ? "POST" : "GET",
     } : undefined,
     apiOperations, canary, workflow: workflowDef, race: raceDef,
+    graphqlDeep: graphqlDeepDef,
     logoutUrl: opts.logoutUrl, protectedUrl: opts.protectedUrl,
     massAssignmentUrl: opts.massAssignmentUrl,
     resetTokenSample: env.BFC_RESET_TOKEN_SAMPLE || undefined,

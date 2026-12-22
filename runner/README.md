@@ -300,6 +300,23 @@ Flags: `--race-url` + `--race-expected <n>` (required pair), `--race-count` 2–
 
 Rules: the endpoint must be in program scope (a denylisted segment on the exact designated URL is the documented exception; anything else outside scope refuses the run, dry-run included). Credential-like parameter names are refused. Parameter values never appear in the plan, logs, audit file or any output. **Safe test data only** — use a test coupon/account you can afford to consume; a won race consumes it repeatedly by design. Lab twins keep in-memory state keyed by `runId` (per-instance, ephemeral; on serverless hosting parallel requests may hit different instances, so hosted counts are a demonstration — local/mock behaviour is the proof).
 
+## GraphQL deep checks (Phase 5C, opt-in)
+
+Probe the GraphQL abuse shapes that survive introspection being off — batching, field-suggestion leakage, depth/alias limits, mutation-over-GET, APQ, and a designated sensitive field's authorization — with read-only `__typename` shapes only. **No real mutation is ever sent.** Hard cap ≤12 GraphQL requests total (planned 7, or 9 with the authz pair); Account A auth rides along except the deliberately unauthenticated authz request.
+
+```bash
+BFC_AUTH_A="x-lab-user: alice" node runner/run.mjs \
+  --program programs/lab-local.json \
+  --target https://bugfinder-creed.vercel.app/lab \
+  --graphql-deep-path /lab/graphql-deep \
+  --graphql-sensitive-field me.email
+  # dry-run: plan only (endpoint/planned requests/sensitive field name)
+# add --confirm --i-have-authorization for the real probes;
+# change graphql-deep to graphql-deep-safe for the fixed twin (all clean)
+```
+
+Flags: `--graphql-deep` (endpoint defaults to `--graphql-path` or `/graphql`), `--graphql-deep-path <path>`, `--graphql-sensitive-field <dotted.path>` (max 6 GraphQL-name segments, no arguments/fragments/meta-fields; designate a field that **should** require auth — data returned unauthenticated is a probable CWE-862 finding, and the value itself is never recorded, presence/type only). Findings: `tier2.graphql.batching` / `.field-suggestions` / `.get-mutation` (confirmed behaviour), `.depth-limit` / `.alias-amplification` (probable — no exhaustion attempted), `.authz-field` (probable); APQ `PersistedQueryNotFound` is a coverage note only. Rules: endpoint must be in program scope (outside scope refuses the run, dry-run included); response bodies and sensitive values never appear in the plan, logs, audit file or any output. Lab twins are fake endpoints with no real mutation on either side.
+
 ## Outputs (local files only — never auto-submitted)
 
 Default `runner-output/<host>-<timestamp>/` (or `--out <dir>`):

@@ -4025,3 +4025,341 @@ test("5B lab routes: redeem twins parallel behaviour as labelled", async () => {
   }));
   assert.equal(bad.status, 400);
 });
+
+// --- Phase 5C GraphQL deep checks ---
+import {
+  validateGraphqlDeepConfig, buildGraphqlDeepProbes, graphqlDeepDecision,
+  graphqlAuthzDecision, runGraphqlDeep, graphqlDepthQuery, graphqlAliasQuery,
+  graphqlSensitiveQuery, MAX_GRAPHQL_DEEP_REQUESTS, GRAPHQL_BATCH_SIZE,
+  GRAPHQL_DEPTH, GRAPHQL_ALIAS_COUNT,
+} from "../lib/graphql-deep.js";
+import { handleLabGraphqlDeep } from "../lib/lab-graphql-deep.js";
+
+function mockGraphqlDeepFetcher({ safe = false } = {}) {
+  const calls = [];
+  const fetcher = async (url, opts = {}) => {
+    const u = new URL(url);
+    calls.push({ method: opts.method || "GET", path: u.pathname,
+      headers: opts.headers || {}, body: opts.body || "" });
+    if (u.pathname.startsWith("/lab/graphql-deep")) {
+      const res = await handleLabGraphqlDeep(new Request(url, {
+        method: opts.method || "GET", headers: opts.headers, body: opts.body,
+      }), { safe });
+      const body = await res.text();
+      return { status: res.status, headers: res.headers, body,
+        size: body.length, contentType: "application/json" };
+    }
+    const body = "<html><body>Lab index</body></html>";
+    return { status: u.pathname === "/lab" ? 200 : 404,
+      headers: new Headers({ "content-type": "text/html" }), body,
+      size: body.length, contentType: "text/html" };
+  };
+  return { fetcher, calls };
+}
+const gqlDeepCfg = (safe) => ({
+  url: `https://lab.example.com/lab/graphql-deep${safe ? "-safe" : ""}`,
+  sensitiveField: "me.email",
+});
+
+test("5C validation: caps, sensitive-field shape, planned requests", () => {
+  assert.equal(MAX_GRAPHQL_DEEP_REQUESTS, 12);
+  assert.equal(GRAPHQL_BATCH_SIZE, 5);
+  assert.equal(GRAPHQL_DEPTH, 10);
+  assert.equal(GRAPHQL_ALIAS_COUNT, 50);
+  const ok = validateGraphqlDeepConfig(gqlDeepCfg(false));
+  assert.equal(ok.ok, true, JSON.stringify(ok.errors));
+  assert.equal(ok.config.path, "/lab/graphql-deep");
+  assert.equal(ok.config.plannedRequests, 9);
+  assert.ok(ok.config.plannedRequests <= MAX_GRAPHQL_DEEP_REQUESTS);
+  const noField = validateGraphqlDeepConfig({ url: "/graphql" },
+    { baseUrl: "https://lab.example.com/lab" });
+  assert.equal(noField.ok, true);
+  assert.equal(noField.config.plannedRequests, 7);
+  assert.equal(noField.config.sensitiveField, null);
+  assert.equal(validateGraphqlDeepConfig(true).ok, true);
+  // Invalid sensitive fields: arguments, fragments, meta-fields, depth.
+  for (const bad of ["me.email()", "me { email }", "__schema.types",
+    "a.b.c.d.e.f.g", "me..email", "9lives", "me.email;mutation"])
+    assert.equal(validateGraphqlDeepConfig({ sensitiveField: bad }).ok, false, bad);
+  assert.equal(validateGraphqlDeepConfig(
+    { url: "https://user:pass@lab.example.com/graphql" }).ok, false);
+  assert.equal(validateGraphqlDeepConfig("{not json").ok, false);
+  // Probe plan: fixed shapes, cap respected, no real mutation named.
+  const probes = buildGraphqlDeepProbes(ok.config);
+  assert.equal(probes.length, 9);
+  assert.deepEqual(probes.map((p) => p.kind),
+    ["baseline", "batching", "field-suggestions", "depth",
+     "alias-amplification", "get-mutation", "apq",
+     "authz-authenticated", "authz-unauthenticated"]);
+  const batch = probes.find((p) => p.kind === "batching");
+  assert.equal(batch.body.length, 5);
+  assert.ok(batch.body.every((op) => op.query === "query { __typename }"));
+  assert.equal((graphqlDepthQuery().match(/\.\.\. on Query/g) || []).length, 10);
+  assert.equal((graphqlAliasQuery().match(/a\d+: __typename/g) || []).length, 50);
+  assert.equal(graphqlSensitiveQuery("me.email"), "query { me { email } }");
+  assert.equal(graphqlSensitiveQuery("labSecret"), "query { labSecret }");
+  const getMutation = probes.find((p) => p.kind === "get-mutation");
+  assert.equal(getMutation.method, "GET");
+  assert.equal(getMutation.query, "mutation { __typename }");
+});
+
+test("5C decisions: batching/suggestions/depth/alias/get-mutation/apq/authz", () => {
+  const cfg = validateGraphqlDeepConfig(gqlDeepCfg(false)).config;
+  const batchOk = JSON.stringify(Array.from({ length: 5 },
+    () => ({ data: { __typename: "Query" } })));
+  assert.equal(graphqlDeepDecision("batching", { status: 200, body: batchOk }, cfg).verdict, "finding");
+  assert.equal(graphqlDeepDecision("batching",
+    { status: 400, body: '{"errors":[{"message":"Batching is disabled"}]}' }, cfg).verdict, "clean");
+  const sugg = graphqlDeepDecision("field-suggestions",
+    { status: 400, body: '{"errors":[{"message":"Cannot query field. Did you mean \\"__typename\\"?"}]}' }, cfg);
+  assert.equal(sugg.verdict, "finding");
+  assert.deepEqual(sugg.detail.suggestions, ["__typename"]);
+  assert.equal(graphqlDeepDecision("field-suggestions",
+    { status: 400, body: '{"errors":[{"message":"Cannot query field"}]}' }, cfg).verdict, "clean");
+  assert.equal(graphqlDeepDecision("depth",
+    { status: 200, body: '{"data":{"__typename":"Query"}}' }, cfg).verdict, "finding");
+  assert.equal(graphqlDeepDecision("depth",
+    { status: 400, body: '{"errors":[{"message":"Query depth limit exceeded"}]}' }, cfg).verdict, "clean");
+  const aliasData = {};
+  for (let i = 0; i < 50; i++) aliasData[`a${i}`] = "Query";
+  assert.equal(graphqlDeepDecision("alias-amplification",
+    { status: 200, body: JSON.stringify({ data: aliasData }) }, cfg).verdict, "finding");
+  assert.equal(graphqlDeepDecision("alias-amplification",
+    { status: 400, body: '{"errors":[{"message":"Alias limit exceeded"}]}' }, cfg).verdict, "clean");
+  assert.equal(graphqlDeepDecision("get-mutation",
+    { status: 200, body: '{"data":{"__typename":"Mutation"}}' }, cfg).verdict, "finding");
+  assert.equal(graphqlDeepDecision("get-mutation",
+    { status: 405, body: '{"errors":[{"message":"Mutations must use POST"}]}' }, cfg).verdict, "clean");
+  assert.equal(graphqlDeepDecision("apq",
+    { status: 200, body: '{"errors":[{"message":"PersistedQueryNotFound"}]}' }, cfg).verdict, "note");
+  // Authz: value presence only, never the value itself.
+  const authz = graphqlAuthzDecision({ sensitiveField: "me.email", hasAuth: true,
+    authenticated: { status: 200, body: '{"data":{"me":{"email":"alice@lab.example"}}}' },
+    unauthenticated: { status: 200, body: '{"data":{"me":{"email":"alice@lab.example"}}}' } });
+  assert.equal(authz.verdict, "finding");
+  assert.equal(authz.detail.unauthenticatedData, true);
+  assert.ok(!JSON.stringify(authz).includes("alice@lab.example"));
+  assert.equal(graphqlAuthzDecision({ sensitiveField: "me.email", hasAuth: true,
+    authenticated: { status: 200, body: '{"data":{"me":{"email":"alice@lab.example"}}}' },
+    unauthenticated: { status: 401, body: '{"errors":[{"message":"Unauthorized"}]}' } }).verdict, "clean");
+  assert.equal(graphqlAuthzDecision({ sensitiveField: "me.email", hasAuth: false,
+    authenticated: { status: 401, body: "{}" },
+    unauthenticated: { status: 401, body: "{}" } }).verdict, "inconclusive");
+});
+
+test("5C mock twins: vulnerable 6 findings, safe all clean, cap + value-free", async () => {
+  for (const safe of [false, true]) {
+    const config = validateGraphqlDeepConfig(gqlDeepCfg(safe)).config;
+    let sent = 0;
+    const send = async (probe) => {
+      sent++;
+      let url = config.url;
+      const init = { method: probe.method,
+        headers: { ...(probe.auth === "a" ? { "x-lab-user": "alice" } : {}),
+          "content-type": "application/json" } };
+      if (probe.method === "GET") {
+        const u = new URL(url);
+        u.searchParams.set("query", probe.query);
+        url = u.toString();
+      } else init.body = JSON.stringify(probe.body);
+      const res = await handleLabGraphqlDeep(new Request(url, init), { safe });
+      return { status: res.status, body: await res.text() };
+    };
+    const result = await runGraphqlDeep({ config, send, hasAuth: true });
+    assert.equal(sent, 9);
+    assert.equal(result.requestsUsed, 9);
+    assert.ok(result.requestsUsed <= MAX_GRAPHQL_DEEP_REQUESTS);
+    const verdicts = Object.fromEntries(
+      result.advanced.probes.map((p) => [p.kind, p.verdict]));
+    if (!safe) {
+      assert.equal(result.outcome, "finding");
+      assert.deepEqual(result.findings.map((f) => f.checkId).sort(), [
+        "tier2.graphql.alias-amplification", "tier2.graphql.authz-field",
+        "tier2.graphql.batching", "tier2.graphql.depth-limit",
+        "tier2.graphql.field-suggestions", "tier2.graphql.get-mutation",
+      ]);
+      assert.equal(verdicts.apq, "note");
+      for (const f of result.findings)
+        assert.ok(f.cvss?.vector?.startsWith("CVSS:3.1/"), f.checkId);
+    } else {
+      assert.equal(result.outcome, "clean");
+      assert.equal(result.findings.length, 0);
+      assert.ok(Object.values(verdicts).every((v) => v === "clean" || v === "note"));
+      assert.ok(result.negatives.length >= 5);
+    }
+    assert.ok(!JSON.stringify(result).includes("alice@lab.example"),
+      "sensitive value never recorded");
+  }
+});
+
+test("5C engine: vulnerable endpoint findings, safe twin clean, auth split", async () => {
+  for (const safe of [false, true]) {
+    const { fetcher, calls } = mockGraphqlDeepFetcher({ safe });
+    const audits = [];
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      authA: { "x-lab-user": "alice" },
+      auditFn: async (host, action, detail) => audits.push(`${action} ${detail}`),
+      checks: { graphqlDeep: true },
+      graphqlDeep: gqlDeepCfg(safe),
+    });
+    const deepCalls = calls.filter((c) => c.path.startsWith("/lab/graphql-deep"));
+    assert.equal(deepCalls.length, 9, "planned probes only, within cap 12");
+    assert.equal(deepCalls.filter((c) => c.method === "GET").length, 1,
+      "only the GET-mutation shape uses GET");
+    // Authz pair: exactly one deep request carries no Account A auth.
+    const unauth = deepCalls.filter((c) => !c.headers["x-lab-user"]);
+    assert.equal(unauth.length, 1);
+    assert.match(unauth[0].body, /email/);
+    const adv = report.advanced.graphqlDeep;
+    assert.equal(adv.enabled, true);
+    assert.equal(adv.requestsUsed, 9);
+    assert.equal(adv.sensitiveField, "me.email");
+    const deepFindings = report.findings.filter(
+      (f) => f.checkId.startsWith("tier2.graphql.") &&
+        f.checkId !== "tier2.graphql.introspection");
+    if (!safe) {
+      assert.equal(deepFindings.length, 6);
+      assert.ok(deepFindings.every((f) => f.cvss?.vector?.startsWith("CVSS:3.1/")));
+      assert.equal(deepFindings.find((f) => f.checkId === "tier2.graphql.authz-field").cwe, "CWE-862");
+      assert.equal(deepFindings.find((f) => f.checkId === "tier2.graphql.batching").cwe, "CWE-770");
+    } else {
+      assert.equal(deepFindings.length, 0);
+      assert.ok(report.negatives.some((n) => n.includes("GraphQL batching")));
+      assert.ok(report.negatives.some((n) => n.includes("GraphQL authz field")));
+    }
+    const serialized = JSON.stringify(report) + audits.join("\n");
+    assert.ok(!serialized.includes("alice@lab.example"),
+      "sensitive value never reported");
+    assert.ok(report.coverage.some((c) => c.includes("GraphQL deep (opt-in, Phase 5C)")));
+  }
+});
+
+test("5C gates: default off zero deep requests, scope denial zero, invalid config", async () => {
+  // Default off even with config supplied.
+  {
+    const { fetcher, calls } = mockGraphqlDeepFetcher();
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      graphqlDeep: gqlDeepCfg(false),
+    });
+    assert.equal(report.advanced.graphqlDeep, null);
+    assert.equal(calls.filter((c) => c.path.startsWith("/lab/graphql-deep")).length, 0);
+  }
+  // Off-host designated endpoint: scope-filtered before execution.
+  {
+    const { fetcher, calls } = mockGraphqlDeepFetcher();
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      checks: { graphqlDeep: true },
+      graphqlDeep: { url: "https://other.example.net/lab/graphql-deep",
+        sensitiveField: "me.email" },
+    });
+    assert.equal(calls.filter((c) => c.path.startsWith("/lab/graphql-deep")).length, 0);
+    assert.ok(!report.findings.some((f) => f.checkId.startsWith("tier2.graphql.")));
+    assert.ok(report.coverage.some((c) => c.includes("dropped by the scope gate")));
+  }
+  // Invalid sensitive field: coverage note, zero deep requests.
+  {
+    const { fetcher, calls } = mockGraphqlDeepFetcher();
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      checks: { graphqlDeep: true },
+      graphqlDeep: { url: "https://lab.example.com/lab/graphql-deep",
+        sensitiveField: "__schema.types" },
+    });
+    assert.equal(report.advanced.graphqlDeep.reason, "invalid-config");
+    assert.equal(calls.filter((c) => c.path.startsWith("/lab/graphql-deep")).length, 0);
+  }
+});
+
+test("5C runner: --graphql-deep flags dry-run zero fetches, confirmed run", async () => {
+  const parsed = parseArgs(["--program", "p.json", "--target", "https://x.example/",
+    "--graphql-deep-path", "/lab/graphql-deep",
+    "--graphql-sensitive-field", "me.email"]);
+  assert.equal(parsed.graphqlDeep, true);
+  assert.equal(parsed.graphqlDeepPath, "/lab/graphql-deep");
+  assert.equal(parsed.graphqlSensitiveField, "me.email");
+  const logs = [];
+  let fetched = 0;
+  const dry = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    graphqlDeep: true, graphqlDeepPath: "/lab/graphql-deep",
+    graphqlSensitiveField: "me.email",
+    fetcher: async () => { fetched++; throw new Error("must not fetch"); },
+    log: (line) => logs.push(line),
+  });
+  assert.equal(dry.ok, true, JSON.stringify(dry.refusals));
+  assert.equal(fetched, 0);
+  assert.equal(dry.plan.advanced.graphqlDeep.path, "/lab/graphql-deep");
+  assert.equal(dry.plan.advanced.graphqlDeep.plannedRequests, 9);
+  assert.equal(dry.plan.advanced.graphqlDeep.sensitiveField, "me.email");
+  assert.ok(logs.join("\n").includes("graphqlDeep=/lab/graphql-deep"));
+  // Invalid sensitive field refuses before any request.
+  const invalid = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    graphqlDeep: true, graphqlSensitiveField: "__schema.types",
+    fetcher: async () => { fetched++; throw new Error("must not fetch"); },
+    log: () => {},
+  });
+  assert.equal(invalid.ok, false);
+  assert.match(invalid.refusals.join(" "), /sensitiveField/);
+  assert.equal(fetched, 0);
+  // Confirmed run against vulnerable mock with Account A auth.
+  const { fetcher } = mockGraphqlDeepFetcher({ safe: false });
+  const out = await mkdtemp(path.join(tmpdir(), "bfc-runner-5c-"));
+  const r = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    confirm: true, authorized: true, fetcher, out,
+    authA: { "x-lab-user": "alice" },
+    graphqlDeep: true, graphqlDeepPath: "/lab/graphql-deep",
+    graphqlSensitiveField: "me.email",
+    log: () => {},
+  });
+  assert.equal(r.ok, true, JSON.stringify(r.refusals));
+  assert.equal(r.report.advanced.graphqlDeep.requestsUsed, 9);
+  assert.ok(r.report.findings.some((f) => f.checkId === "tier2.graphql.batching"));
+  assert.ok(r.report.findings.some((f) => f.checkId === "tier2.graphql.authz-field"));
+  for (const file of Object.values(r.outputs)) {
+    const content = await readFileFs(file, "utf8");
+    assert.ok(!content.includes("alice@lab.example"),
+      `${file} must not contain the sensitive value`);
+  }
+});
+
+test("5C lab routes: deep twins behave as labelled", async () => {
+  const deep = await import("../app/lab/graphql-deep/route.js");
+  const deepSafe = await import("../app/lab/graphql-deep-safe/route.js");
+  const post = (route, path, body, headers = {}) => route.POST(new Request(
+    `https://lab.example.com${path}`, { method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body) }));
+  // Batching.
+  const batch = [{ query: "query { __typename }" }, { query: "query { __typename }" }];
+  const vulnBatch = await post(deep, "/lab/graphql-deep", batch);
+  assert.equal(vulnBatch.status, 200);
+  assert.equal((await vulnBatch.json()).length, 2);
+  assert.equal((await post(deepSafe, "/lab/graphql-deep-safe", batch)).status, 400);
+  // Suggestions.
+  const sugg = await (await post(deep, "/lab/graphql-deep",
+    { query: "query { __typenmae }" })).text();
+  assert.match(sugg, /Did you mean/);
+  const noSugg = await (await post(deepSafe, "/lab/graphql-deep-safe",
+    { query: "query { __typenmae }" })).text();
+  assert.doesNotMatch(noSugg, /Did you mean/);
+  // GET mutation.
+  const getMut = (route, path) => route.GET(new Request(
+    `https://lab.example.com${path}?query=${encodeURIComponent("mutation { __typename }")}`));
+  assert.equal((await getMut(deep, "/lab/graphql-deep")).status, 200);
+  assert.equal((await getMut(deepSafe, "/lab/graphql-deep-safe")).status, 405);
+  // Sensitive field authz.
+  const sensitive = { query: "query { me { email } }" };
+  assert.equal((await post(deep, "/lab/graphql-deep", sensitive)).status, 200);
+  assert.equal((await post(deepSafe, "/lab/graphql-deep-safe", sensitive)).status, 401);
+  assert.equal((await post(deepSafe, "/lab/graphql-deep-safe", sensitive,
+    { "x-lab-user": "alice" })).status, 200);
+});

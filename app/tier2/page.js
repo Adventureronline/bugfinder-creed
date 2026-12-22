@@ -76,6 +76,10 @@ export default function Tier2() {
   const [raceBursts, setRaceBursts] = useState("1");
   const [raceVariant, setRaceVariant] = useState("single-use");
   const [raceSuccess, setRaceSuccess] = useState("");
+  // Phase 5C GraphQL deep state (opt-in, default off).
+  const [checkGraphqlDeep, setCheckGraphqlDeep] = useState(false);
+  const [graphqlDeepPath, setGraphqlDeepPath] = useState("/lab/graphql-deep");
+  const [graphqlSensitiveField, setGraphqlSensitiveField] = useState("");
   const timer = useRef(null);
   useEffect(() => () => clearInterval(timer.current), []);
 
@@ -140,7 +144,8 @@ export default function Tier2() {
         storedXss: checkStoredXss, storedXssPost, domXss: checkDomXss,
         authHardening: checkAuthHardening, logoutInvalidation: checkLogout,
         apiFuzz: checkApiFuzz, massAssignmentPost: massAssignPost, blindSsrf: checkBlindSsrf,
-        authFlow: checkAuthFlow, workflow: checkWorkflow, race: checkRace },
+        authFlow: checkAuthFlow, workflow: checkWorkflow, race: checkRace,
+        graphqlDeep: checkGraphqlDeep },
       ...(checkAuthFlow ? { authFlow: {
         ...(loginPath.trim() ? { loginUrl: abs(loginPath) } : {}),
         ...(protectedPath.trim() ? { protectedUrl: abs(protectedPath) } : {}),
@@ -163,6 +168,11 @@ export default function Tier2() {
       ...(checkGraphql && graphqlPath.trim() ? { graphqlUrl: abs(graphqlPath) } : {}),
       ...(checkRateLimit && rateLimitPath.trim() ? { rateLimitUrl: abs(rateLimitPath) } : {}),
       ...(checkWorkflow ? { workflow: workflowDef } : {}),
+      ...(checkGraphqlDeep ? { graphqlDeep: {
+        ...(graphqlDeepPath.trim() ? { url: abs(graphqlDeepPath) } : {}),
+        ...(graphqlSensitiveField.trim()
+          ? { sensitiveField: graphqlSensitiveField.trim() } : {}),
+      } } : {}),
       ...(checkRace ? { race: {
         url: abs(racePath.trim() || target), method: raceMethod,
         ...(raceParamsObj ? { params: raceParamsObj } : {}),
@@ -359,6 +369,16 @@ export default function Tier2() {
             <input value={raceSuccess} onChange={(e) => setRaceSuccess(e.target.value)} style={fieldStyle} placeholder={'"redeemed":true'} /></label>
         </div>
       </div>}
+      <hr />
+      <p className="muted small"><strong>Phase 5C GraphQL deep</strong> — abuse shapes that survive introspection being off, all read-only <span className="mono">__typename</span> probes (≤12 GraphQL requests total, same scope gate/budgets): <strong>batching</strong> (array of 5 operations in one POST), <strong>field suggestions</strong> (&ldquo;Did you mean&rdquo; schema leakage), <strong>depth</strong> (10 nested fragments), <strong>alias amplification</strong> (50 aliases), <strong>mutation over GET</strong> (harmless <span className="mono">mutation {"{ __typename }"}</span> only — no real mutation is ever sent), <strong>APQ</strong> hash probing (note only). Optionally designate a <strong>sensitive field</strong> that should require auth (e.g. <span className="mono">me.email</span>): it is read as Account A and unauthenticated, and only presence/type is recorded — the value never appears in the report.</p>
+      <p className="small"><label><input type="checkbox" checked={checkGraphqlDeep} onChange={(e) => setCheckGraphqlDeep(e.target.checked)} />{" "}
+        <strong>GraphQL deep checks</strong> — try the lab twins: <span className="mono">/lab/graphql-deep</span> (batching + suggestions + no depth/alias limits + GET mutation + sensitive field public) vs <span className="mono">/lab/graphql-deep-safe</span> (all rejected; sensitive field needs Account A <span className="mono">x-lab-user: alice</span>), sensitive field <span className="mono">me.email</span> or <span className="mono">labSecret</span>.</label></p>
+      {checkGraphqlDeep && <div className="grid">
+        <label className="small">GraphQL endpoint URL/path
+          <input value={graphqlDeepPath} onChange={(e) => setGraphqlDeepPath(e.target.value)} style={fieldStyle} placeholder="/lab/graphql-deep" /></label>
+        <label className="small">Sensitive field path (optional; should require auth)
+          <input value={graphqlSensitiveField} onChange={(e) => setGraphqlSensitiveField(e.target.value)} style={fieldStyle} placeholder="me.email" /></label>
+      </div>}
     </details>
     {busy && <div className="progress" role="status"><strong>Actively checking {url}</strong>
       <div className="muted small">Crawling, then canary/differential/redirect/exposed-file probes with ≥200ms spacing. Budget ≤120 requests / ≤90s — this bar is elapsed time, not a made-up percentage.</div>
@@ -366,7 +386,7 @@ export default function Tier2() {
     {err && <div className="err" role="alert">{err}
       {reasons.length > 0 && <ul>{reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
       {reasons.length > 0 && <p>Verify ownership at <a href="/verify">/verify</a>, then retry.</p>}</div>}
-    <p className="muted small">Try it on our own verified host: <span className="mono">https://bugfinder-creed.vercel.app/lab</span> — the <a href="/lab">lab fixtures</a> are deliberately vulnerable fake pages with fixed twins, so confirmed findings there are expected and labelled. Rate limit 3 runs/hour/IP, 10-minute per-host cooldown. No JavaScript execution, no exploitation, no data extraction — ever. POSTs happen only behind separate opt-ins (GraphQL introspection query, stored-XSS form, mass-assignment probe, auth-flow form login with your test accounts, steps inside your designated workflow, one designated race-endpoint burst).</p>
+    <p className="muted small">Try it on our own verified host: <span className="mono">https://bugfinder-creed.vercel.app/lab</span> — the <a href="/lab">lab fixtures</a> are deliberately vulnerable fake pages with fixed twins, so confirmed findings there are expected and labelled. Rate limit 3 runs/hour/IP, 10-minute per-host cooldown. No JavaScript execution, no exploitation, no data extraction — ever. POSTs happen only behind separate opt-ins (GraphQL introspection query, stored-XSS form, mass-assignment probe, auth-flow form login with your test accounts, steps inside your designated workflow, one designated race-endpoint burst, GraphQL deep read-only probes).</p>
     {report && <Tier2Report report={report} />}
   </div>);
 }

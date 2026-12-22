@@ -63,8 +63,8 @@ export function Tier2Report({ report }) {
       report.advanced.storedXss?.length || report.advanced.domXss?.length ||
       report.advanced.authHardening || report.advanced.apiFuzz?.length ||
       report.advanced.blindSsrf?.length || report.advanced.authFlow ||
-      report.advanced.workflow || report.advanced.race) ? (
-      <div className="card"><h3>Advanced checks (Phase 2B/3B/4B/5A/5B)</h3>
+      report.advanced.workflow || report.advanced.race || report.advanced.graphqlDeep) ? (
+      <div className="card"><h3>Advanced checks (Phase 2B/3B/4B/5A/5B/5C)</h3>
         {report.advanced.seeds?.supplied ? <p className="muted small">Seeds: {report.advanced.seeds.supplied} supplied, {report.advanced.seeds.queued} queued, {report.advanced.seeds.dropped} dropped (never fetched).</p> : null}
         {(report.advanced.auth?.aHeaderNames?.length || report.advanced.auth?.bHeaderNames?.length) ?
           <p className="muted small">Test-account headers used (names only, values never stored): A [{report.advanced.auth.aHeaderNames.join(", ")}] · B [{report.advanced.auth.bHeaderNames.join(", ")}]</p> : null}
@@ -139,6 +139,28 @@ export function Tier2Report({ report }) {
               <li key={b.burst}>burst {b.burst}: {b.successes} success / {b.failures} rejected / {b.serverErrors} server error(s)
                 <span className="muted"> · statuses {Object.entries(b.statusDistribution).map(([st, n]) => `${st}×${n}`).join(", ")}
                 {" "}· release spread {b.timing.releaseSpreadMs}ms · median {b.timing.medianMs}ms · burst {b.timing.burstDurationMs}ms</span>
+              </li>))}</ul> : null}
+        </div> : null}
+        {report.advanced.graphqlDeep ? <div className="small">
+          <p className="muted">GraphQL deep (Phase 5C):{" "}
+            {report.advanced.graphqlDeep.enabled === false
+              ? <>not run ({report.advanced.graphqlDeep.reason})</>
+              : <><span className="mono">{report.advanced.graphqlDeep.path}</span>
+                {" "}· {report.advanced.graphqlDeep.requestsUsed}/{report.advanced.graphqlDeep.requestCap} probe request(s)
+                {" "}· batch ×{report.advanced.graphqlDeep.batchSize} · depth {report.advanced.graphqlDeep.depth}
+                {" "}· {report.advanced.graphqlDeep.aliasCount} aliases
+                {report.advanced.graphqlDeep.sensitiveField
+                  ? <> · sensitive field <span className="mono">{report.advanced.graphqlDeep.sensitiveField}</span> (value never recorded)</> : null}
+                {" "}· no real mutation sent</>}</p>
+          {report.advanced.graphqlDeep.probes?.length ? <ul>
+            {report.advanced.graphqlDeep.probes.map((pr) => (
+              <li key={pr.kind}>{pr.kind} → <strong>{pr.verdict}</strong>
+                <span className="muted"> · HTTP {pr.status}
+                {pr.detail?.executed !== undefined ? ` · executed ${pr.detail.executed}` : ""}
+                {pr.detail?.suggestions?.length ? ` · suggestions: ${pr.detail.suggestions.join(", ")}` : ""}
+                {pr.detail?.apq ? ` · APQ ${pr.detail.apq}` : ""}
+                {pr.kind === "authz" ? ` · unauthenticated data: ${pr.detail?.unauthenticatedData ? "YES" : "no"}` : ""}
+                {" "}· {pr.reasons?.join("; ")}</span>
               </li>))}</ul> : null}
         </div> : null}
         {report.advanced.blindSsrf?.length ? <ul className="small">{report.advanced.blindSsrf.map((d, i) => (
