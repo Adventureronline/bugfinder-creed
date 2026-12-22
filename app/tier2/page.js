@@ -80,6 +80,16 @@ export default function Tier2() {
   const [checkGraphqlDeep, setCheckGraphqlDeep] = useState(false);
   const [graphqlDeepPath, setGraphqlDeepPath] = useState("/lab/graphql-deep");
   const [graphqlSensitiveField, setGraphqlSensitiveField] = useState("");
+  // Phase 6A upload/SSTI/XXE canary state (opt-in, default off).
+  const [checkUpload, setCheckUpload] = useState(false);
+  const [uploadPath, setUploadPath] = useState("");
+  const [uploadField, setUploadField] = useState("file");
+  const [uploadListingPath, setUploadListingPath] = useState("");
+  const [checkSsti, setCheckSsti] = useState(false);
+  const [sstiPath, setSstiPath] = useState("");
+  const [sstiParam, setSstiParam] = useState("");
+  const [checkXxe, setCheckXxe] = useState(false);
+  const [xxePath, setXxePath] = useState("");
   const timer = useRef(null);
   useEffect(() => () => clearInterval(timer.current), []);
 
@@ -145,7 +155,8 @@ export default function Tier2() {
         authHardening: checkAuthHardening, logoutInvalidation: checkLogout,
         apiFuzz: checkApiFuzz, massAssignmentPost: massAssignPost, blindSsrf: checkBlindSsrf,
         authFlow: checkAuthFlow, workflow: checkWorkflow, race: checkRace,
-        graphqlDeep: checkGraphqlDeep },
+        graphqlDeep: checkGraphqlDeep, upload: checkUpload,
+        ssti: checkSsti, xxe: checkXxe },
       ...(checkAuthFlow ? { authFlow: {
         ...(loginPath.trim() ? { loginUrl: abs(loginPath) } : {}),
         ...(protectedPath.trim() ? { protectedUrl: abs(protectedPath) } : {}),
@@ -173,6 +184,16 @@ export default function Tier2() {
         ...(graphqlSensitiveField.trim()
           ? { sensitiveField: graphqlSensitiveField.trim() } : {}),
       } } : {}),
+      ...(checkUpload ? { upload: {
+        url: abs(uploadPath.trim() || target),
+        field: uploadField.trim() || "file",
+        ...(uploadListingPath.trim() ? { listingUrl: abs(uploadListingPath) } : {}),
+      } } : {}),
+      ...(checkSsti ? { ssti: {
+        ...(sstiPath.trim() ? { url: abs(sstiPath) } : {}),
+        ...(sstiParam.trim() ? { param: sstiParam.trim() } : {}),
+      } } : {}),
+      ...(checkXxe ? { xxe: { url: abs(xxePath.trim() || target) } } : {}),
       ...(checkRace ? { race: {
         url: abs(racePath.trim() || target), method: raceMethod,
         ...(raceParamsObj ? { params: raceParamsObj } : {}),
@@ -379,6 +400,33 @@ export default function Tier2() {
         <label className="small">Sensitive field path (optional; should require auth)
           <input value={graphqlSensitiveField} onChange={(e) => setGraphqlSensitiveField(e.target.value)} style={fieldStyle} placeholder="me.email" /></label>
       </div>}
+
+      <hr />
+      <p className="muted small"><strong>Phase 6A upload + SSTI/XXE canaries</strong> — designated endpoints only, harmless markers only. <strong>Upload:</strong> ≤4 files (plain text, <span className="mono">.php.txt</span> double extension, <span className="mono">.txt%00.txt</span> name, SVG with a script-shaped comment) — <strong>no code is ever uploaded</strong>; served-back content-type/disposition, predictable paths and upload-dir listing are checked, and findings carry cleanup guidance naming the canary files. <strong>SSTI:</strong> arithmetic canaries <span className="mono">{"{{7*7}}"}</span>/<span className="mono">{"${7*7}"}</span>/<span className="mono">{"#{7*7}"}</span> on ≤6 params (designated or discovered), plus a <span className="mono">{"{{7*'7'}}"}</span> distinction probe after a hit; no object access. <strong>XXE:</strong> ≤2 XML POSTs to your designated endpoint — one single internal entity marker, plus an external entity to our signed canary when configured; no billion-laughs, parameter entities or <span className="mono">file://</span>.</p>
+      <p className="small"><label><input type="checkbox" checked={checkUpload} onChange={(e) => setCheckUpload(e.target.checked)} />{" "}
+        <strong>File-upload canaries</strong> — lab twins: <span className="mono">/lab/upload</span> (accepts/serves inline + listing) vs <span className="mono">/lab/upload-safe</span> (allowlist, random name, attachment).</label></p>
+      {checkUpload && <div className="grid">
+        <label className="small">Designated upload endpoint URL/path
+          <input value={uploadPath} onChange={(e) => setUploadPath(e.target.value)} style={fieldStyle} placeholder="/lab/upload" /></label>
+        <label className="small">Multipart field name
+          <input value={uploadField} onChange={(e) => setUploadField(e.target.value)} style={fieldStyle} placeholder="file" /></label>
+        <label className="small">Upload-dir listing URL/path (optional)
+          <input value={uploadListingPath} onChange={(e) => setUploadListingPath(e.target.value)} style={fieldStyle} placeholder="/lab/upload?list=1" /></label>
+      </div>}
+      <p className="small"><label><input type="checkbox" checked={checkSsti} onChange={(e) => setCheckSsti(e.target.checked)} />{" "}
+        <strong>SSTI arithmetic canaries</strong> — lab twins: <span className="mono">/lab/render?name=</span> (evaluates) vs <span className="mono">/lab/render-safe</span> (escaped literal). Leave endpoint/param empty to probe discovered params.</label></p>
+      {checkSsti && <div className="grid">
+        <label className="small">Designated endpoint URL/path (optional)
+          <input value={sstiPath} onChange={(e) => setSstiPath(e.target.value)} style={fieldStyle} placeholder="/lab/render" /></label>
+        <label className="small">Designated param (with endpoint)
+          <input value={sstiParam} onChange={(e) => setSstiParam(e.target.value)} style={fieldStyle} placeholder="name" /></label>
+      </div>}
+      <p className="small"><label><input type="checkbox" checked={checkXxe} onChange={(e) => setCheckXxe(e.target.checked)} />{" "}
+        <strong>XXE entity canaries</strong> — lab twins: <span className="mono">/lab/xml</span> (expands; external only to our canary) vs <span className="mono">/lab/xml-safe</span> (DOCTYPE rejected).</label></p>
+      {checkXxe && <div className="grid">
+        <label className="small">Designated XML endpoint URL/path
+          <input value={xxePath} onChange={(e) => setXxePath(e.target.value)} style={fieldStyle} placeholder="/lab/xml" /></label>
+      </div>}
     </details>
     {busy && <div className="progress" role="status"><strong>Actively checking {url}</strong>
       <div className="muted small">Crawling, then canary/differential/redirect/exposed-file probes with ≥200ms spacing. Budget ≤120 requests / ≤90s — this bar is elapsed time, not a made-up percentage.</div>
@@ -386,7 +434,7 @@ export default function Tier2() {
     {err && <div className="err" role="alert">{err}
       {reasons.length > 0 && <ul>{reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
       {reasons.length > 0 && <p>Verify ownership at <a href="/verify">/verify</a>, then retry.</p>}</div>}
-    <p className="muted small">Try it on our own verified host: <span className="mono">https://bugfinder-creed.vercel.app/lab</span> — the <a href="/lab">lab fixtures</a> are deliberately vulnerable fake pages with fixed twins, so confirmed findings there are expected and labelled. Rate limit 3 runs/hour/IP, 10-minute per-host cooldown. No JavaScript execution, no exploitation, no data extraction — ever. POSTs happen only behind separate opt-ins (GraphQL introspection query, stored-XSS form, mass-assignment probe, auth-flow form login with your test accounts, steps inside your designated workflow, one designated race-endpoint burst, GraphQL deep read-only probes).</p>
+    <p className="muted small">Try it on our own verified host: <span className="mono">https://bugfinder-creed.vercel.app/lab</span> — the <a href="/lab">lab fixtures</a> are deliberately vulnerable fake pages with fixed twins, so confirmed findings there are expected and labelled. Rate limit 3 runs/hour/IP, 10-minute per-host cooldown. No JavaScript execution, no exploitation, no data extraction — ever. POSTs happen only behind separate opt-ins (GraphQL introspection query, stored-XSS form, mass-assignment probe, auth-flow form login with your test accounts, steps inside your designated workflow, one designated race-endpoint burst, GraphQL deep read-only probes, designated upload/XXE canary endpoints).</p>
     {report && <Tier2Report report={report} />}
   </div>);
 }

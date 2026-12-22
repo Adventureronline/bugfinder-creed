@@ -63,8 +63,9 @@ export function Tier2Report({ report }) {
       report.advanced.storedXss?.length || report.advanced.domXss?.length ||
       report.advanced.authHardening || report.advanced.apiFuzz?.length ||
       report.advanced.blindSsrf?.length || report.advanced.authFlow ||
-      report.advanced.workflow || report.advanced.race || report.advanced.graphqlDeep) ? (
-      <div className="card"><h3>Advanced checks (Phase 2B/3B/4B/5A/5B/5C)</h3>
+      report.advanced.workflow || report.advanced.race || report.advanced.graphqlDeep ||
+      report.advanced.upload || report.advanced.ssti?.length || report.advanced.xxe) ? (
+      <div className="card"><h3>Advanced checks (Phase 2B/3B/4B/5A/5B/5C/6A)</h3>
         {report.advanced.seeds?.supplied ? <p className="muted small">Seeds: {report.advanced.seeds.supplied} supplied, {report.advanced.seeds.queued} queued, {report.advanced.seeds.dropped} dropped (never fetched).</p> : null}
         {(report.advanced.auth?.aHeaderNames?.length || report.advanced.auth?.bHeaderNames?.length) ?
           <p className="muted small">Test-account headers used (names only, values never stored): A [{report.advanced.auth.aHeaderNames.join(", ")}] · B [{report.advanced.auth.bHeaderNames.join(", ")}]</p> : null}
@@ -163,6 +164,42 @@ export function Tier2Report({ report }) {
                 {" "}· {pr.reasons?.join("; ")}</span>
               </li>))}</ul> : null}
         </div> : null}
+
+        {report.advanced.upload ? <div className="small">
+          <p className="muted">Upload canaries (Phase 6A):{" "}
+            {report.advanced.upload.enabled === false
+              ? <>not run ({report.advanced.upload.reason})</>
+              : <><span className="mono">{report.advanced.upload.path}</span> field <span className="mono">{report.advanced.upload.field}</span>
+                {" "}· {report.advanced.upload.requestsUsed}/{report.advanced.upload.requestCap} request(s)
+                {" "}→ <strong>{report.advanced.upload.verdict}</strong>
+                {" "}· harmless marker content only, no code uploaded</>}</p>
+          {report.advanced.upload.files?.length ? <ul>
+            {report.advanced.upload.files.map((f) => (
+              <li key={f.filename}><span className="mono">{f.filename}</span> ({f.kind}):
+                {" "}upload HTTP {f.uploadStatus} {f.accepted ? "accepted" : "rejected"}
+                {f.servedStatus ? <> · served HTTP {f.servedStatus} as {f.servedContentType || "unknown type"}
+                  {f.disposition ? ` (${f.disposition})` : " (inline)"}
+                  {f.markerServed ? " · marker served" : ""}</> : null}
+                {f.predictablePath ? <> · predictable path <span className="mono">{f.storedPath}</span></> : null}
+              </li>))}</ul> : null}
+          {report.advanced.upload.listing ? <p className="muted">Listing <span className="mono">{report.advanced.upload.listing.path}</span>: HTTP {report.advanced.upload.listing.status} · {report.advanced.upload.listing.isListing ? "directory listing" : "not a listing"}{report.advanced.upload.listing.namesCanary ? " naming canary file(s)" : ""}</p> : null}
+          {report.advanced.upload.cleanup ? <p className="muted">{report.advanced.upload.cleanup}</p> : null}
+        </div> : null}
+        {report.advanced.ssti?.length ? <ul className="small">{report.advanced.ssti.map((d, i) => (
+          <li key={i}>SSTI canaries <span className="mono">{d.path}?{d.param}=</span> → <strong>{d.verdict}</strong>
+            {d.syntaxHit ? <> · {d.syntaxHit} evaluated</> : null}
+            {d.distinction ? <> · distinction: {d.distinction}</> : null}
+            <span className="muted"> · {d.probes.map((pr) => `${pr.syntax}:${pr.verdict}`).join(", ")}</span></li>))}</ul> : null}
+        {report.advanced.xxe ? <p className="muted small">XXE canaries (Phase 6A):{" "}
+          {report.advanced.xxe.enabled === false
+            ? <>not run ({report.advanced.xxe.reason})</>
+            : <><span className="mono">{report.advanced.xxe.path}</span>
+              {" "}· {report.advanced.xxe.requestsUsed}/{report.advanced.xxe.requestCap} XML POST(s)
+              {" "}· internal entity: {report.advanced.xxe.internal.verdict}
+              {" "}· external canary: {report.advanced.xxe.external.attempted
+                ? (report.advanced.xxe.external.hit ? "HIT" : "not fetched")
+                : `not attempted (${report.advanced.xxe.external.reason})`}
+              {" "}→ <strong>{report.advanced.xxe.verdict}</strong> · bodies never stored</>}</p> : null}
         {report.advanced.blindSsrf?.length ? <ul className="small">{report.advanced.blindSsrf.map((d, i) => (
           <li key={i}>Blind SSRF canary <span className="mono">{d.path}?{d.param}=</span>: target HTTP {d.targetStatus}, canary hit: <strong>{d.hit ? "YES" : "no"}</strong>{d.hitAt ? ` at ${d.hitAt}` : ""}</li>))}</ul> : null}
       </div>) : null}

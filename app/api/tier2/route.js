@@ -8,6 +8,9 @@ import { mintCanaryToken, hashCanaryToken, canaryConfigured } from "../../../lib
 import { validateWorkflowDefinition } from "../../../lib/workflow.js";
 import { validateRaceConfig } from "../../../lib/race.js";
 import { validateGraphqlDeepConfig } from "../../../lib/graphql-deep.js";
+import {
+  validateUploadConfig, validateSstiConfig, validateXxeConfig,
+} from "../../../lib/upload-checks.js";
 import { getCanaryStatus, canaryStoreConfigured } from "../../../lib/canary-store.js";
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -84,6 +87,9 @@ export async function POST(req) {
     workflow: body.checks?.workflow === true, // Phase 5A opt-in
     race: body.checks?.race === true, // Phase 5B opt-in
     graphqlDeep: body.checks?.graphqlDeep === true, // Phase 5C opt-in
+    upload: body.checks?.upload === true, // Phase 6A opt-in
+    ssti: body.checks?.ssti === true, // Phase 6A opt-in
+    xxe: body.checks?.xxe === true, // Phase 6A opt-in
   };
   const idorObjects = (Array.isArray(body.idorObjects) ? body.idorObjects : []).slice(0, 10)
     .map((pair) => ({ aUrl: String(pair?.aUrl || "").slice(0, 2048), bUrl: String(pair?.bUrl || "").slice(0, 2048) }));
@@ -163,6 +169,55 @@ export async function POST(req) {
         { status: 400, requestId: rid, rateLimit: rl() });
     graphqlDeep = deepInput;
   }
+
+  // Phase 6A upload/SSTI/XXE canaries: designated endpoints only,
+  // validated here for a clean 400. Upload content is generated
+  // server-side (harmless markers); nothing user-supplied is stored.
+  let upload, ssti, xxe;
+  if (checks.upload) {
+    if (!body.upload || typeof body.upload !== "object")
+      return apiJson({ error: "Upload check needs a designated endpoint: upload {url, field}." },
+        { status: 400, requestId: rid, rateLimit: rl() });
+    const input = {
+      url: pathOpt(body.upload.url),
+      field: typeof body.upload.field === "string" ? body.upload.field.slice(0, 64) : undefined,
+      listingUrl: pathOpt(body.upload.listingUrl),
+      servedBaseUrl: pathOpt(body.upload.servedBaseUrl),
+    };
+    const validated = validateUploadConfig(input, { baseUrl: body.url });
+    if (!validated.ok)
+      return apiJson({ error: `Upload config invalid: ${validated.errors.join(" ")}` },
+        { status: 400, requestId: rid, rateLimit: rl() });
+    upload = input;
+  }
+  if (checks.ssti) {
+    const rawSsti = body.ssti && typeof body.ssti === "object" ? body.ssti : {};
+    const input = {
+      ...(typeof rawSsti.url === "string" && rawSsti.url
+        ? { url: rawSsti.url.slice(0, 2048) } : {}),
+      ...(typeof rawSsti.param === "string" && rawSsti.param
+        ? { param: rawSsti.param.slice(0, 64) } : {}),
+    };
+    const validated = validateSstiConfig(input, { baseUrl: body.url });
+    if (!validated.ok)
+      return apiJson({ error: `SSTI config invalid: ${validated.errors.join(" ")}` },
+        { status: 400, requestId: rid, rateLimit: rl() });
+    ssti = input;
+  }
+  if (checks.xxe) {
+    if (!body.xxe || typeof body.xxe !== "object")
+      return apiJson({ error: "XXE check needs a designated XML endpoint: xxe {url}." },
+        { status: 400, requestId: rid, rateLimit: rl() });
+    const input = {
+      url: pathOpt(body.xxe.url),
+      externalCanary: body.xxe.externalCanary !== false,
+    };
+    const validated = validateXxeConfig(input, { baseUrl: body.url });
+    if (!validated.ok)
+      return apiJson({ error: `XXE config invalid: ${validated.errors.join(" ")}` },
+        { status: 400, requestId: rid, rateLimit: rl() });
+    xxe = input;
+  }
   const storedXss = body.storedXss && typeof body.storedXss === "object" ? {
     submitUrl: pathOpt(body.storedXss.submitUrl),
     listingUrl: pathOpt(body.storedXss.listingUrl),
@@ -181,7 +236,7 @@ export async function POST(req) {
   // Blind-SSRF canary service (Phase 3B): minted per parameter from
   // this deployment's own signed endpoint. Without the operator
   // secret/DB the engine reports the check as not configured.
-  const canary = checks.blindSsrf && canaryConfigured() && canaryStoreConfigured() ? {
+  const canary = (checks.blindSsrf || checks.xxe) && canaryConfigured() && canaryStoreConfigured() ? {
     create: async () => {
       const { token } = mintCanaryToken(process.env.BFC_CANARY_SECRET);
       const origin = new URL(req.url).origin;
@@ -204,7 +259,7 @@ export async function POST(req) {
       // logged/audited/persisted/echoed (report carries length only).
       resetTokenSample: typeof body.resetTokenSample === "string"
         ? body.resetTokenSample.slice(0, 512) : undefined,
-      authFlow, workflow, race, graphqlDeep,
+      authFlow, workflow, race, graphqlDeep, upload, ssti, xxe,
     });
     const saved = await saveTier2Scan(report);
     return apiJson({

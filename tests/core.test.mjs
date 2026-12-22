@@ -4363,3 +4363,432 @@ test("5C lab routes: deep twins behave as labelled", async () => {
   assert.equal((await post(deepSafe, "/lab/graphql-deep-safe", sensitive,
     { "x-lab-user": "alice" })).status, 200);
 });
+
+// --- Phase 6A file-upload + SSTI/XXE canaries ---
+import {
+  validateUploadConfig, validateSstiConfig, validateXxeConfig,
+  uploadCanaryFiles, buildMultipart, extractStoredUrl, runUploadChecks,
+  sstiProbeVerdict, runSstiProbe, xxeInternalPayload, xxeExternalPayload,
+  xxeExpansionVerdict, runXxeChecks,
+  MAX_UPLOADS, MAX_UPLOAD_REQUESTS, MAX_SSTI_PARAMS, MAX_XXE_REQUESTS,
+} from "../lib/upload-checks.js";
+import {
+  handleLabUpload, handleLabRender, handleLabXml,
+} from "../lib/lab-injection.js";
+
+function mockInjectionFetcher({ safe = false } = {}) {
+  const calls = [];
+  const fetcher = async (url, opts = {}) => {
+    const u = new URL(url);
+    calls.push({ method: opts.method || "GET", path: u.pathname,
+      search: u.search, headers: opts.headers || {}, body: opts.body || "" });
+    let res = null;
+    if (u.pathname.startsWith("/lab/upload"))
+      res = await handleLabUpload(new Request(url, {
+        method: opts.method || "GET", headers: opts.headers, body: opts.body,
+      }), { safe });
+    else if (u.pathname.startsWith("/lab/render"))
+      res = await handleLabRender(new Request(url), { safe });
+    else if (u.pathname.startsWith("/lab/xml"))
+      res = await handleLabXml(new Request(url, {
+        method: opts.method || "GET", headers: opts.headers, body: opts.body,
+      }), { safe });
+    if (res) {
+      const body = await res.text();
+      return { status: res.status, headers: res.headers, body,
+        size: body.length,
+        contentType: res.headers.get("content-type") || "" };
+    }
+    const body = "<html><body>Lab index</body></html>";
+    return { status: u.pathname === "/lab" ? 200 : 404,
+      headers: new Headers({ "content-type": "text/html" }), body,
+      size: body.length, contentType: "text/html" };
+  };
+  return { fetcher, calls };
+}
+const injCfg = (safe) => ({
+  upload: { url: `https://lab.example.com/lab/upload${safe ? "-safe" : ""}`,
+    field: "file",
+    listingUrl: `https://lab.example.com/lab/upload${safe ? "-safe" : ""}?list=1` },
+  ssti: { url: `https://lab.example.com/lab/render${safe ? "-safe" : ""}`,
+    param: "name" },
+  xxe: { url: `https://lab.example.com/lab/xml${safe ? "-safe" : ""}` },
+});
+
+test("6A validation + canary shapes: harmless content, caps, field rules", () => {
+  assert.equal(MAX_UPLOADS, 4);
+  assert.equal(MAX_UPLOAD_REQUESTS, 9);
+  assert.equal(MAX_SSTI_PARAMS, 6);
+  assert.equal(MAX_XXE_REQUESTS, 2);
+  const up = validateUploadConfig(injCfg(false).upload);
+  assert.equal(up.ok, true, JSON.stringify(up.errors));
+  assert.equal(up.config.field, "file");
+  assert.equal(up.config.plannedRequests, 9);
+  assert.equal(validateUploadConfig({}).ok, false);
+  assert.equal(validateUploadConfig({ url: "https://user:pass@lab.example.com/up" }).ok, false);
+  assert.equal(validateUploadConfig({ url: "https://lab.example.com/up", field: "bad field!" }).ok, false);
+  assert.equal(validateUploadConfig({ url: "/up", listingUrl: "ftp://x.example/" },
+    { baseUrl: "https://lab.example.com/lab" }).ok, false);
+  const files = uploadCanaryFiles("tok123");
+  assert.equal(files.length, 4);
+  assert.deepEqual(files.map((f) => f.filename), [
+    "bfc-tok123.txt", "bfc-tok123.php.txt",
+    "bfc-tok123.txt%00.txt", "bfc-tok123.svg",
+  ]);
+  for (const f of files) {
+    assert.ok(f.content.includes("bfc-upload-canary-tok123"));
+    // No executable code anywhere in canary content.
+    assert.doesNotMatch(f.content,
+      /<\?php|eval\s*\(|system\s*\(|shell_exec|document\.cookie|fetch\s*\(|alert\s*\(/);
+  }
+  assert.match(files[3].content, /<script>\/\* bfc-upload-canary/);
+  const mp = buildMultipart({ field: "avatar", file: files[1], boundary: "B" });
+  assert.match(mp.contentType, /multipart\/form-data; boundary=B/);
+  assert.ok(mp.body.includes('name="avatar"; filename="bfc-tok123.php.txt"'));
+  assert.ok(mp.body.includes("Content-Type: text/plain"));
+  // Stored-URL extraction: JSON/href upload URLs yes, dashboard redirect no.
+  assert.equal(extractStoredUrl(
+    '{"url":"/uploads/bfc-tok123.txt"}', "https://lab.example.com/up",
+    files[0], "tok123"), "https://lab.example.com/uploads/bfc-tok123.txt");
+  assert.equal(extractStoredUrl(
+    '<a href="/dashboard">done</a>', "https://lab.example.com/up",
+    files[0], "tok123"), null);
+  // SSTI / XXE validation.
+  assert.equal(validateSstiConfig({}).config.designated, false);
+  assert.equal(validateSstiConfig(injCfg(false).ssti).ok, true);
+  assert.equal(validateSstiConfig({ url: "https://lab.example.com/r" }).ok, false);
+  assert.equal(validateSstiConfig({ param: "bad param" }).ok, false);
+  const xx = validateXxeConfig(injCfg(false).xxe);
+  assert.equal(xx.ok, true);
+  assert.equal(xx.config.plannedRequests, 2);
+  assert.equal(xx.config.externalCanary, true);
+  assert.equal(validateXxeConfig({ url: injCfg(false).xxe.url,
+    externalCanary: false }).config.externalCanary, false);
+  assert.equal(validateXxeConfig({}).ok, false);
+  // XXE payloads: single entity, no billion-laughs/file://.
+  const internal = xxeInternalPayload("MARKER");
+  assert.equal((internal.match(/<!ENTITY/g) || []).length, 1);
+  assert.ok(internal.includes('&bfc;'));
+  assert.doesNotMatch(internal, /file:|SYSTEM|<!ENTITY\s+\w+\s+"&/);
+  const external = xxeExternalPayload("https://canary.example/api/canary/t");
+  assert.ok(external.includes('SYSTEM "https://canary.example/api/canary/t"'));
+  assert.doesNotMatch(external, /file:/);
+});
+
+test("6A upload mock twins: vuln findings + cleanup, safe clean, inconclusive", async () => {
+  for (const safe of [false, true]) {
+    const { fetcher, calls } = mockInjectionFetcher({ safe });
+    const config = validateUploadConfig(injCfg(safe).upload).config;
+    const send = async ({ method, url, headers, body }) => {
+      const r = await fetcher(url, { method, headers, body });
+      return { status: r.status, headers: r.headers, body: r.body };
+    };
+    const result = await runUploadChecks({ config, send, token: "tok6a" });
+    assert.ok(result.requestsUsed <= MAX_UPLOAD_REQUESTS);
+    assert.equal(result.advanced.uploadsPlanned, 4);
+    assert.match(result.advanced.cleanup, /bfc-tok6a/);
+    assert.equal(result.advanced.contentStored, false);
+    const ids = result.findings.map((f) => f.checkId);
+    if (!safe) {
+      assert.equal(result.outcome, "finding");
+      for (const id of ["tier2.upload.dangerous-extension",
+        "tier2.upload.svg-inline", "tier2.upload.predictable-path",
+        "tier2.upload.directory-listing"])
+        assert.ok(ids.includes(id), id);
+      const dangerous = result.findings.find(
+        (f) => f.checkId === "tier2.upload.dangerous-extension");
+      assert.equal(dangerous.confidence, "probable");
+      assert.equal(dangerous.cwe, "CWE-434");
+      assert.match(dangerous.evidence, /Cleanup:/);
+      assert.ok(dangerous.cvss?.vector?.startsWith("CVSS:3.1/"));
+      assert.equal(result.advanced.listing.isListing, true);
+      assert.equal(result.advanced.listing.namesCanary, true);
+    } else {
+      assert.equal(result.outcome, "clean");
+      assert.equal(result.findings.length, 0);
+      assert.ok(result.negatives.some((n) => n.includes("dangerous shapes")));
+      const plain = result.advanced.files.find((f) => f.kind === "plain-text");
+      assert.equal(plain.accepted, true);
+      assert.equal(plain.predictablePath, false);
+      assert.match(plain.disposition, /attachment/);
+      assert.equal(plain.nosniff, true);
+      for (const kind of ["double-extension", "null-byte-name", "svg"])
+        assert.equal(result.advanced.files.find((f) => f.kind === kind).accepted,
+          false, kind);
+    }
+    // Only marker content ever sent.
+    for (const c of calls.filter((x) => x.method === "POST"))
+      assert.doesNotMatch(String(c.body), /<\?php|eval\s*\(|system\s*\(/);
+  }
+  // All uploads error -> inconclusive, never clean.
+  const config = validateUploadConfig(injCfg(false).upload).config;
+  const dead = await runUploadChecks({ config, token: "tok6a",
+    send: async () => ({ error: "network" }) });
+  assert.equal(dead.outcome, "inconclusive");
+  assert.equal(dead.findings.length, 0);
+  // Dangerous accepted but never served back -> candidate, not probable.
+  const blind = await runUploadChecks({ config, token: "tok6a",
+    send: async ({ method }) => method === "POST"
+      ? { status: 200, headers: new Headers(), body: '{"ok":true}' }
+      : { status: 404, headers: new Headers(), body: "nope" } });
+  const cand = blind.findings.find(
+    (f) => f.checkId === "tier2.upload.dangerous-extension");
+  assert.equal(cand.confidence, "candidate");
+});
+
+test("6A SSTI mock twins: evaluated + distinction, safe literal, inconclusive", async () => {
+  assert.equal(sstiProbeVerdict("bfctok49bfc", "tok", "{{7*7}}"), "evaluated");
+  assert.equal(sstiProbeVerdict("bfctok{{7*7}}bfc 49", "tok", "{{7*7}}"), "literal");
+  assert.equal(sstiProbeVerdict("nothing", "tok", "{{7*7}}"), "absent");
+  for (const safe of [false, true]) {
+    const { fetcher } = mockInjectionFetcher({ safe });
+    const send = async (url) => {
+      const r = await fetcher(url, { method: "GET" });
+      return { status: r.status, headers: r.headers, body: r.body };
+    };
+    const result = await runSstiProbe({
+      url: injCfg(safe).ssti.url, param: "name", send, token: "tok6a" });
+    if (!safe) {
+      assert.equal(result.outcome, "finding");
+      assert.equal(result.requestsUsed, 2, "hit on first syntax + distinction");
+      assert.equal(result.advanced.syntaxHit, "double-brace");
+      assert.match(result.advanced.distinction, /string-repetition/);
+      const f = result.findings[0];
+      assert.equal(f.checkId, "tier2.ssti.canary");
+      assert.equal(f.confidence, "probable");
+      assert.equal(f.cwe, "CWE-1336");
+      assert.ok(f.cvss?.vector?.startsWith("CVSS:3.1/"));
+    } else {
+      assert.equal(result.outcome, "clean");
+      assert.equal(result.requestsUsed, 3, "all three syntaxes literal");
+      assert.equal(result.findings.length, 0);
+      assert.ok(result.negatives.some((n) => n.includes("SSTI")));
+    }
+  }
+  const dead = await runSstiProbe({ url: injCfg(false).ssti.url,
+    param: "name", token: "tok6a", send: async () => ({ error: "network" }) });
+  assert.equal(dead.outcome, "inconclusive");
+});
+
+test("6A XXE mock twins: expansion probable, external hit confirmed, safe clean", async () => {
+  const marker = "bfc-xxe-canary-tok6a";
+  assert.equal(xxeExpansionVerdict(`{"value":"${marker}"}`, marker), "expanded");
+  // Raw echo of the submitted XML is not expansion.
+  assert.equal(xxeExpansionVerdict(xxeInternalPayload(marker), marker),
+    "not-expanded");
+  assert.equal(xxeExpansionVerdict(
+    '{"error":"DOCTYPE not allowed"}', marker), "rejected");
+  for (const safe of [false, true]) {
+    const { fetcher } = mockInjectionFetcher({ safe });
+    const config = validateXxeConfig(injCfg(safe).xxe).config;
+    const send = async ({ method, url, headers, body }) => {
+      const r = await fetcher(url, { method, headers, body });
+      return { status: r.status, headers: r.headers, body: r.body };
+    };
+    const result = await runXxeChecks({ config, send, marker });
+    assert.equal(result.requestsUsed, 1, "internal only without canary");
+    assert.equal(result.advanced.bodiesStored, false);
+    if (!safe) {
+      assert.equal(result.outcome, "finding");
+      assert.equal(result.findings[0].checkId, "tier2.xxe.entity-expansion");
+      assert.equal(result.findings[0].confidence, "probable");
+      assert.equal(result.findings[0].cwe, "CWE-611");
+    } else {
+      assert.equal(result.outcome, "clean");
+      assert.equal(result.findings.length, 0);
+      assert.equal(result.advanced.internal.verdict, "rejected");
+    }
+    assert.ok(!JSON.stringify(result.advanced).includes("<!ENTITY"),
+      "payload bodies never stored");
+  }
+  // External canary hit upgrades to confirmed; cap 2 requests.
+  const config = validateXxeConfig(injCfg(false).xxe).config;
+  let polled = 0;
+  const ext = await runXxeChecks({ config, marker,
+    send: async () => ({ status: 200, headers: new Headers(),
+      body: `{"value":"${marker}"}` }),
+    externalCanary: { url: "https://canary.example/api/canary/t",
+      poll: async () => { polled++; return { hit: true }; } } });
+  assert.equal(ext.requestsUsed, 2);
+  assert.equal(polled, 1);
+  assert.equal(ext.findings[0].checkId, "tier2.xxe.external-entity");
+  assert.equal(ext.findings[0].confidence, "confirmed");
+  const dead = await runXxeChecks({ config, marker,
+    send: async () => ({ error: "network" }) });
+  assert.equal(dead.outcome, "inconclusive");
+});
+
+test("6A engine: vulnerable twins findings, safe twins clean, auth rides along", async () => {
+  for (const safe of [false, true]) {
+    const { fetcher, calls } = mockInjectionFetcher({ safe });
+    const cfg = injCfg(safe);
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      authA: { "x-lab-user": "alice" },
+      checks: { upload: true, ssti: true, xxe: true },
+      upload: cfg.upload, ssti: cfg.ssti, xxe: cfg.xxe,
+    });
+    const ids = report.findings.map((f) => f.checkId);
+    assert.equal(report.advanced.upload.enabled, true);
+    assert.ok(report.advanced.upload.requestsUsed <= MAX_UPLOAD_REQUESTS);
+    assert.equal(report.advanced.ssti.length, 1);
+    assert.equal(report.advanced.xxe.enabled, true);
+    assert.ok(report.advanced.xxe.requestsUsed <= MAX_XXE_REQUESTS);
+    // Account A auth rode the designated-endpoint requests.
+    const designated = calls.filter((c) =>
+      /\/lab\/(upload|render|xml)/.test(c.path));
+    assert.ok(designated.length > 0);
+    assert.ok(designated.every((c) => c.headers["x-lab-user"] === "alice"));
+    if (!safe) {
+      for (const id of ["tier2.upload.dangerous-extension",
+        "tier2.upload.svg-inline", "tier2.ssti.canary",
+        "tier2.xxe.entity-expansion"])
+        assert.ok(ids.includes(id), id);
+      assert.match(report.advanced.upload.cleanup, /delete the canary/i);
+    } else {
+      assert.ok(!ids.some((id) => id.startsWith("tier2.upload.")));
+      assert.ok(!ids.includes("tier2.ssti.canary"));
+      assert.ok(!ids.some((id) => id.startsWith("tier2.xxe.")));
+      assert.ok(report.negatives.some((n) => n.includes("Upload canaries")));
+      assert.ok(report.negatives.some((n) => n.includes("XXE")));
+    }
+    assert.ok(report.coverage.some((c) => c.includes("Phase 6A")));
+    assert.ok(report.coverage.some((c) => c.includes("SSTI canaries (opt-in, Phase 6A)")));
+  }
+});
+
+test("6A gates: default off zero requests, off-host denial, invalid config", async () => {
+  const cfg = injCfg(false);
+  // Default off even with configs supplied.
+  {
+    const { fetcher, calls } = mockInjectionFetcher();
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      upload: cfg.upload, ssti: cfg.ssti, xxe: cfg.xxe,
+    });
+    assert.equal(report.advanced.upload, null);
+    assert.equal(report.advanced.ssti.length, 0);
+    assert.equal(report.advanced.xxe, null);
+    assert.equal(calls.filter((c) =>
+      /\/lab\/(upload|render|xml)/.test(c.path)).length, 0);
+  }
+  // Off-host designated endpoints: zero designated requests.
+  {
+    const { fetcher, calls } = mockInjectionFetcher();
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      checks: { upload: true, ssti: true, xxe: true },
+      upload: { url: "https://other.example.net/lab/upload", field: "file" },
+      ssti: { url: "https://other.example.net/lab/render", param: "name" },
+      xxe: { url: "https://other.example.net/lab/xml" },
+    });
+    assert.equal(calls.filter((c) =>
+      /\/lab\/(upload|render|xml)/.test(c.path)).length, 0);
+    assert.ok(!report.findings.some((f) =>
+      f.checkId.startsWith("tier2.upload.") ||
+      f.checkId === "tier2.ssti.canary" ||
+      f.checkId.startsWith("tier2.xxe.")));
+  }
+  // Opt-in without designated upload/XXE endpoints: coverage, no requests.
+  {
+    const { fetcher, calls } = mockInjectionFetcher();
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      checks: { upload: true, xxe: true },
+    });
+    assert.equal(report.advanced.upload.reason, "no-endpoint-supplied");
+    assert.equal(report.advanced.xxe.reason, "no-endpoint-supplied");
+    assert.equal(calls.filter((c) => c.method === "POST").length, 0);
+  }
+});
+
+test("6A runner + lab routes: flags, dry-run zero fetches, confirmed run", async () => {
+  const parsed = parseArgs(["--program", "p.json",
+    "--target", "https://lab.example.com/lab",
+    "--upload-url", "https://lab.example.com/lab/upload",
+    "--upload-field", "avatar",
+    "--ssti-url", "https://lab.example.com/lab/render",
+    "--ssti-param", "name",
+    "--xxe-url", "https://lab.example.com/lab/xml"]);
+  assert.equal(parsed.uploadUrl, "https://lab.example.com/lab/upload");
+  assert.equal(parsed.uploadField, "avatar");
+  assert.equal(parsed.ssti, true);
+  assert.equal(parsed.xxeUrl, "https://lab.example.com/lab/xml");
+  const logs = [];
+  let fetched = 0;
+  const dry = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    uploadUrl: "https://lab.example.com/lab/upload",
+    ssti: true, sstiUrl: "https://lab.example.com/lab/render",
+    sstiParam: "name",
+    xxeUrl: "https://lab.example.com/lab/xml",
+    fetcher: async () => { fetched++; throw new Error("must not fetch"); },
+    log: (line) => logs.push(line),
+  });
+  assert.equal(dry.ok, true, JSON.stringify(dry.refusals));
+  assert.equal(fetched, 0);
+  assert.equal(dry.plan.advanced.upload.path, "/lab/upload");
+  assert.equal(dry.plan.advanced.upload.plannedRequests, 9);
+  assert.equal(dry.plan.advanced.ssti.param, "name");
+  assert.equal(dry.plan.advanced.xxe.plannedRequests, 2);
+  assert.ok(logs.join("\n").includes("upload=/lab/upload"));
+  // Out-of-scope designated endpoint refuses, dry-run included.
+  const refused = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    uploadUrl: "https://outside.other.net/lab/upload",
+    fetcher: async () => { fetched++; throw new Error("must not fetch"); },
+    log: () => {},
+  });
+  assert.equal(refused.ok, false);
+  assert.equal(fetched, 0);
+  // Confirmed run against vulnerable mocks.
+  const { fetcher } = mockInjectionFetcher({ safe: false });
+  const out = await mkdtemp(path.join(tmpdir(), "bfc-runner-6a-"));
+  const r = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    confirm: true, authorized: true, fetcher, out,
+    uploadUrl: "https://lab.example.com/lab/upload",
+    uploadListingUrl: "https://lab.example.com/lab/upload?list=1",
+    ssti: true, sstiUrl: "https://lab.example.com/lab/render",
+    sstiParam: "name",
+    xxeUrl: "https://lab.example.com/lab/xml",
+    log: () => {},
+  });
+  assert.equal(r.ok, true, JSON.stringify(r.refusals));
+  const ids = r.report.findings.map((f) => f.checkId);
+  for (const id of ["tier2.upload.dangerous-extension",
+    "tier2.ssti.canary", "tier2.xxe.entity-expansion"])
+    assert.ok(ids.includes(id), id);
+  assert.match(r.report.advanced.upload.cleanup, /delete the canary/i);
+  // Lab route shapes.
+  const upload = await import("../app/lab/upload/route.js");
+  const render = await import("../app/lab/render/route.js");
+  const renderSafe = await import("../app/lab/render-safe/route.js");
+  const xml = await import("../app/lab/xml/route.js");
+  const xmlSafe = await import("../app/lab/xml-safe/route.js");
+  const rendered = await (await render.GET(new Request(
+    "https://lab.example.com/lab/render?name=" +
+    encodeURIComponent("{{7*7}}")))).text();
+  assert.ok(rendered.includes("Hello 49"));
+  const literal = await (await renderSafe.GET(new Request(
+    "https://lab.example.com/lab/render-safe?name=" +
+    encodeURIComponent("{{7*7}}")))).text();
+  assert.ok(literal.includes("{{7*7}}"));
+  const xmlBody = xxeInternalPayload("bfc-xxe-canary-route");
+  const xmlRes = await xml.POST(new Request("https://lab.example.com/lab/xml",
+    { method: "POST", headers: { "content-type": "application/xml" },
+      body: xmlBody }));
+  assert.ok((await xmlRes.text()).includes("bfc-xxe-canary-route"));
+  const xmlSafeRes = await xmlSafe.POST(new Request(
+    "https://lab.example.com/lab/xml-safe",
+    { method: "POST", headers: { "content-type": "application/xml" },
+      body: xmlBody }));
+  assert.equal(xmlSafeRes.status, 400);
+  const listing = await (await upload.GET(new Request(
+    "https://lab.example.com/lab/upload?list=1"))).text();
+  assert.match(listing, /Index of \/lab\/upload\//);
+});

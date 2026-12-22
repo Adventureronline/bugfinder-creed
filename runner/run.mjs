@@ -38,6 +38,9 @@ import { credentialsFromEnv, AUTH_FLOW_CREDENTIAL_ENV } from "../lib/auth-flow.j
 import { validateWorkflowDefinition } from "../lib/workflow.js";
 import { validateRaceConfig } from "../lib/race.js";
 import { validateGraphqlDeepConfig } from "../lib/graphql-deep.js";
+import {
+  validateUploadConfig, validateSstiConfig, validateXxeConfig,
+} from "../lib/upload-checks.js";
 import { runDomExec } from "./dom-runner.mjs";
 import { sourcesFromReport, DOM_EXEC_HONESTY } from "../lib/dom-exec.js";
 
@@ -49,7 +52,7 @@ export function parseArgs(argv) {
     storedXss: false, storedXssPost: false, domXss: false, authHardening: false,
     logoutInvalidation: false, apiFuzz: false, massAssignmentPost: false, blindSsrf: false, domExec: false,
     authFlow: false, workflow: undefined,
-    raceParams: [], graphqlDeep: false };
+    raceParams: [], graphqlDeep: false, ssti: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--program") args.program = argv[++i];
@@ -100,6 +103,16 @@ export function parseArgs(argv) {
     else if (a === "--graphql-deep") args.graphqlDeep = true;
     else if (a === "--graphql-deep-path") { args.graphqlDeep = true; args.graphqlDeepPath = argv[++i]; }
     else if (a === "--graphql-sensitive-field") { args.graphqlDeep = true; args.graphqlSensitiveField = argv[++i]; }
+    else if (a === "--upload-url") args.uploadUrl = argv[++i];
+    else if (a === "--upload-field") args.uploadField = argv[++i];
+    else if (a === "--upload-listing-url") args.uploadListingUrl = argv[++i];
+    else if (a === "--upload-served-base") args.uploadServedBase = argv[++i];
+    else if (a === "--ssti") args.ssti = true;
+    else if (a === "--ssti-url") { args.ssti = true; args.sstiUrl = argv[++i]; }
+    else if (a === "--ssti-param") { args.ssti = true; args.sstiParam = argv[++i]; }
+    else if (a === "--xxe-url") args.xxeUrl = argv[++i];
+    else if (a === "--xxe-no-external-canary") args.xxeExternalCanary = false;
+    else if (a === "--xxe-canary-base") args.xxeCanaryBase = argv[++i];
     else if (a === "--blind-ssrf") args.blindSsrf = true;
     else if (a === "--canary-base") { args.blindSsrf = true; args.canaryBase = argv[++i]; }
     else if (a === "--nuclei") args.nuclei = true;
@@ -219,6 +232,33 @@ Options:
                             --graphql-sensitive-field me.email (safe twin
                             /lab/graphql-deep-safe; Account A via
                             BFC_AUTH_A="x-lab-user: alice").
+
+  --upload-url <url> [--upload-field file] [--upload-listing-url <url>]
+                            File-upload canaries (Phase 6A, opt-in): <=4
+                            harmless marker files (plain text, .php.txt
+                            double extension, .txt%00.txt name, SVG
+                            script-shaped comment — NO code uploaded) to
+                            ONE designated multipart endpoint, served-back
+                            + listing checks, cleanup guidance in report.
+                            --upload-served-base <url> if stored files are
+                            served from a known base path. Lab:
+                            --upload-url .../lab/upload (safe twin
+                            /lab/upload-safe)
+  --ssti [--ssti-url <url> --ssti-param name]
+                            SSTI arithmetic canaries (Phase 6A, opt-in):
+                            {{7*7}}/${7*7}/#{7*7} marker-wrapped on <=6
+                            discovered params, or one designated param;
+                            {{7*'7'}} distinction probe after a hit. No
+                            object access/code execution. Lab:
+                            --ssti-url .../lab/render --ssti-param name
+  --xxe-url <url> [--xxe-canary-base <origin>] [--xxe-no-external-canary]
+                            XXE canaries (Phase 6A, opt-in): <=2 XML POSTs
+                            to ONE designated endpoint — single internal
+                            entity marker, plus external entity to our
+                            signed canary when --xxe-canary-base (or
+                            --canary-base) is given. No billion-laughs,
+                            parameter entities or file://. Lab:
+                            --xxe-url .../lab/xml (safe twin /lab/xml-safe)
   --blind-ssrf --canary-base https://bugfinder-creed.vercel.app
                             Inject signed canary URLs into URL-like params;
                             tokens minted/polled via the canary deployment
@@ -319,6 +359,9 @@ export async function runRunner(opts = {}) {
     workflow: Boolean(opts.workflow || opts.workflowData !== undefined),
     race: Boolean(opts.raceUrl || opts.raceData !== undefined),
     graphqlDeep: opts.graphqlDeep === true || opts.graphqlDeepData !== undefined,
+    upload: Boolean(opts.uploadUrl || opts.uploadData !== undefined),
+    ssti: opts.ssti === true || opts.sstiData !== undefined,
+    xxe: Boolean(opts.xxeUrl || opts.xxeData !== undefined),
   };
   // Phase 4B credentials: env only. Flags reference env var NAMES,
   // never values, so secrets stay out of shell history/process lists.
@@ -504,6 +547,84 @@ export async function runRunner(opts = {}) {
     }
   }
 
+
+  // --- Phase 6A upload/SSTI/XXE canary configs (designated endpoints) ---
+  let uploadDef, uploadSummary = null;
+  if (checks.upload) {
+    const rawUpload = opts.uploadData !== undefined ? opts.uploadData : {
+      url: opts.uploadUrl,
+      ...(opts.uploadField ? { field: opts.uploadField } : {}),
+      ...(opts.uploadListingUrl ? { listingUrl: opts.uploadListingUrl } : {}),
+      ...(opts.uploadServedBase ? { servedBaseUrl: opts.uploadServedBase } : {}),
+    };
+    const validated = validateUploadConfig(rawUpload,
+      { baseUrl: opts.target || undefined });
+    if (!validated.ok)
+      refusals.push(...validated.errors.map((e) => `Upload config invalid: ${e}`));
+    else {
+      uploadDef = rawUpload;
+      uploadSummary = { path: validated.config.path,
+        field: validated.config.field,
+        listingPath: validated.config.listingPath,
+        plannedRequests: validated.config.plannedRequests,
+        contentStored: false };
+      if (program) {
+        for (const u of [validated.config.url, validated.config.listingUrl].filter(Boolean)) {
+          const d = decideProgramScope(u, program);
+          if (!d.allowed &&
+              !(d.reasons.length === 1 && /denylisted/.test(d.reasons[0])))
+            refusals.push(`Upload endpoint (${new URL(u).pathname}) is outside program scope: ${d.reasons.join(" ")}`);
+        }
+      }
+    }
+  }
+  let sstiDef, sstiSummary = null;
+  if (checks.ssti) {
+    const rawSsti = opts.sstiData !== undefined ? opts.sstiData : {
+      ...(opts.sstiUrl ? { url: opts.sstiUrl } : {}),
+      ...(opts.sstiParam ? { param: opts.sstiParam } : {}),
+    };
+    const validated = validateSstiConfig(rawSsti,
+      { baseUrl: opts.target || undefined });
+    if (!validated.ok)
+      refusals.push(...validated.errors.map((e) => `SSTI config invalid: ${e}`));
+    else {
+      sstiDef = rawSsti;
+      sstiSummary = { designated: validated.config.designated,
+        path: validated.config.path, param: validated.config.param };
+      if (program && validated.config.url) {
+        const d = decideProgramScope(validated.config.url, program);
+        if (!d.allowed)
+          refusals.push(`SSTI endpoint (${validated.config.path}) is outside program scope: ${d.reasons.join(" ")}`);
+      }
+    }
+  }
+  let xxeDef, xxeSummary = null;
+  if (checks.xxe) {
+    const rawXxe = opts.xxeData !== undefined ? opts.xxeData : {
+      url: opts.xxeUrl,
+      ...(opts.xxeExternalCanary === false ? { externalCanary: false } : {}),
+    };
+    const validated = validateXxeConfig(rawXxe,
+      { baseUrl: opts.target || undefined });
+    if (!validated.ok)
+      refusals.push(...validated.errors.map((e) => `XXE config invalid: ${e}`));
+    else {
+      xxeDef = rawXxe;
+      xxeSummary = { path: validated.config.path,
+        externalCanary: validated.config.externalCanary,
+        canaryBaseConfigured: Boolean(opts.xxeCanaryBase || opts.canaryBase),
+        plannedRequests: validated.config.plannedRequests,
+        bodiesStored: false };
+      if (program) {
+        const d = decideProgramScope(validated.config.url, program);
+        if (!d.allowed &&
+            !(d.reasons.length === 1 && /denylisted/.test(d.reasons[0])))
+          refusals.push(`XXE endpoint (${validated.config.path}) is outside program scope: ${d.reasons.join(" ")}`);
+      }
+    }
+  }
+
   // --- gates that apply even to dry-run ---
   let decision = null;
   if (program && opts.target) {
@@ -557,6 +678,9 @@ export async function runRunner(opts = {}) {
       workflow: workflowSummary,
       race: raceSummary,
       graphqlDeep: graphqlDeepSummary,
+      upload: uploadSummary,
+      ssti: sstiSummary,
+      xxe: xxeSummary,
     },
   } : null;
 
@@ -583,6 +707,15 @@ export async function runRunner(opts = {}) {
           (plan.advanced.graphqlDeep
             ? ` graphqlDeep=${plan.advanced.graphqlDeep.path} planned=${plan.advanced.graphqlDeep.plannedRequests}req batch=x${plan.advanced.graphqlDeep.batchSize} depth=${plan.advanced.graphqlDeep.depth} aliases=${plan.advanced.graphqlDeep.aliasCount}${plan.advanced.graphqlDeep.sensitiveField ? ` sensitiveField=${plan.advanced.graphqlDeep.sensitiveField}` : ""} (read-only shapes, no real mutation; values never shown/stored)`
             : "") +
+          (plan.advanced.upload
+            ? ` upload=${plan.advanced.upload.path} field=${plan.advanced.upload.field} planned<=${plan.advanced.upload.plannedRequests}req (<=4 harmless marker files, no code; cleanup guidance in report)`
+            : "") +
+          (plan.advanced.ssti
+            ? ` ssti=${plan.advanced.ssti.designated ? `${plan.advanced.ssti.path}?${plan.advanced.ssti.param}=` : "discovered-params<=6"} (arithmetic canaries only)`
+            : "") +
+          (plan.advanced.xxe
+            ? ` xxe=${plan.advanced.xxe.path} planned<=${plan.advanced.xxe.plannedRequests}req externalCanary=${plan.advanced.xxe.externalCanary && plan.advanced.xxe.canaryBaseConfigured ? "signed-canary" : "off"} (single internal entity; no file://)`
+            : "") +
           (seedNotes.length ? `; ${seedNotes.join("; ")}` : ""));
     log(`Identification: User-Agent "${plan.identification.userAgent}"` +
         (Object.keys(plan.identification.headers).length
@@ -607,9 +740,10 @@ export async function runRunner(opts = {}) {
 
   // Blind-SSRF canary client (Phase 3B): mint/poll via the canary
   // deployment's signed endpoints. Injectable opts.canary for tests.
-  const canary = opts.canary || (checks.blindSsrf && opts.canaryBase ? {
+  const canaryBase = opts.canaryBase || opts.xxeCanaryBase;
+  const canary = opts.canary || ((checks.blindSsrf || checks.xxe) && canaryBase ? {
     create: async () => {
-      const base = String(opts.canaryBase).replace(/\/$/, "");
+      const base = String(canaryBase).replace(/\/$/, "");
       const r = await fetch(`${base}/api/canary/create`, { method: "POST",
         signal: AbortSignal.timeout(10_000) });
       if (!r.ok) throw new Error(`canary create HTTP ${r.status}`);
@@ -648,7 +782,8 @@ export async function runRunner(opts = {}) {
       method: opts.storedXssPost ? "POST" : "GET",
     } : undefined,
     apiOperations, canary, workflow: workflowDef, race: raceDef,
-    graphqlDeep: graphqlDeepDef,
+    graphqlDeep: graphqlDeepDef, upload: uploadDef, ssti: sstiDef,
+    xxe: xxeDef,
     logoutUrl: opts.logoutUrl, protectedUrl: opts.protectedUrl,
     massAssignmentUrl: opts.massAssignmentUrl,
     resetTokenSample: env.BFC_RESET_TOKEN_SAMPLE || undefined,

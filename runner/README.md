@@ -317,6 +317,24 @@ BFC_AUTH_A="x-lab-user: alice" node runner/run.mjs \
 
 Flags: `--graphql-deep` (endpoint defaults to `--graphql-path` or `/graphql`), `--graphql-deep-path <path>`, `--graphql-sensitive-field <dotted.path>` (max 6 GraphQL-name segments, no arguments/fragments/meta-fields; designate a field that **should** require auth — data returned unauthenticated is a probable CWE-862 finding, and the value itself is never recorded, presence/type only). Findings: `tier2.graphql.batching` / `.field-suggestions` / `.get-mutation` (confirmed behaviour), `.depth-limit` / `.alias-amplification` (probable — no exhaustion attempted), `.authz-field` (probable); APQ `PersistedQueryNotFound` is a coverage note only. Rules: endpoint must be in program scope (outside scope refuses the run, dry-run included); response bodies and sensitive values never appear in the plan, logs, audit file or any output. Lab twins are fake endpoints with no real mutation on either side.
 
+## File-upload + SSTI/XXE canaries (Phase 6A, opt-in)
+
+Designated endpoints only, harmless markers only, same automation/attestation/scope gates (outside-scope designated endpoints refuse the run, dry-run included; a denylisted segment on the exact designated URL is the documented exception).
+
+```bash
+node runner/run.mjs \
+  --program programs/lab-local.json \
+  --target https://bugfinder-creed.vercel.app/lab \
+  --upload-url https://bugfinder-creed.vercel.app/lab/upload \
+  --ssti-url https://bugfinder-creed.vercel.app/lab/render --ssti-param name \
+  --xxe-url https://bugfinder-creed.vercel.app/lab/xml
+  # dry-run: plan only (endpoints/field/planned requests)
+# add --confirm --i-have-authorization for the real canaries;
+# use the -safe twins (upload-safe/render-safe/xml-safe) for all-clean
+```
+
+Flags: `--upload-url <url>` + `--upload-field <name>` (default `file`), optional `--upload-listing-url <url>` / `--upload-served-base <url>`; `--ssti` alone probes ≤6 discovered params, `--ssti-url <url> --ssti-param <name>` designates one; `--xxe-url <url>`, external entity only with `--xxe-canary-base <origin>` (or `--canary-base`), `--xxe-no-external-canary` disables it. Caps: ≤4 uploads (≤9 upload requests incl. served-back/listing), ≤6 SSTI params (≤4 probes each), ≤2 XXE POSTs. **No code is ever uploaded** (marker text + script-shaped SVG comment), SSTI probes are arithmetic only, XXE sends one internal entity plus optionally our signed canary URL — no billion-laughs, parameter entities or `file://`. Findings include cleanup guidance naming the canary files; delete them from target storage after the run. Response bodies never appear in plan/logs/audit/outputs.
+
 ## Outputs (local files only — never auto-submitted)
 
 Default `runner-output/<host>-<timestamp>/` (or `--out <dir>`):
