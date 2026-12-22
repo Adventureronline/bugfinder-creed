@@ -34,7 +34,7 @@ export function Missing() {
     <a className="btn" href="/">Run a scan</a></div>);
 }
 export function FindingCard({ f }) {
-  return (<div className={`card finding sev-${f.severity}`}>
+  return (<div id={`finding-${f.id}`} className={`card finding sev-${f.severity}`}>
     <div><span className={`badge sev-${f.severity}`}>{f.severity}</span>
       <span className={`badge conf-${f.confidence}`}>{f.confidence}</span>
       <span className="badge">{f.cwe}</span>

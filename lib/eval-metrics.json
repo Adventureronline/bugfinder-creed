@@ -1,0 +1,411 @@
+{
+  "generatedAt": "2026-12-22T11:24:54.407Z",
+  "generator": "scripts/run-eval.mjs (deterministic local fixtures; no external site touched)",
+  "disclosure": "Every number below comes from labelled local fixtures or simulated worlds, disclosed per section. Nothing here is field accuracy on real sites, and there is deliberately no blended single score.",
+  "labTwins": {
+    "method": "Real Tier 2 engine against a local mock of the /lab vulnerable+fixed twin fixtures (same behaviour as app/lab routes). No external site touched.",
+    "checks": [
+      {
+        "check": "reflected XSS canary",
+        "checkId": "tier2.xss.reflected",
+        "vulnerable": "/lab/search?",
+        "fixed": "/lab/search-safe?",
+        "vulnerableCaught": true,
+        "fixedClean": true
+      },
+      {
+        "check": "SQLi differential",
+        "checkId": "tier2.sqli.differential",
+        "vulnerable": "/lab/item?",
+        "fixed": "/lab/item-safe?",
+        "vulnerableCaught": true,
+        "fixedClean": true
+      },
+      {
+        "check": "open redirect",
+        "checkId": "tier2.open-redirect",
+        "vulnerable": "/lab/redirect?",
+        "fixed": "/lab/redirect-safe?",
+        "vulnerableCaught": true,
+        "fixedClean": true
+      },
+      {
+        "check": "exposed file",
+        "checkId": "tier2.exposed-file",
+        "vulnerable": "/lab/.env",
+        "fixed": null,
+        "vulnerableCaught": true,
+        "fixedClean": null
+      }
+    ],
+    "counts": {
+      "tp": 4,
+      "fp": 0,
+      "tn": 3,
+      "fn": 0,
+      "labelledInstances": 7
+    },
+    "precision": 1,
+    "recall": 1,
+    "requestsUsed": 38,
+    "failures": [],
+    "limits": "n is tiny by design (one twin pair per check class) — this proves end-to-end detection behaviour, not field precision/recall. Larger labelled evidence: ML triage family-held-out set and planner simulated worlds below."
+  },
+  "scopeSuite": {
+    "method": "decideScope (Tier 2 gate, incl. redirect-hop targets), validateTargetUrl (Tier 1), isPrivateIp — pure functions, adversarial cases with expected decisions fixed in lib/eval-suite.js.",
+    "total": 119,
+    "passed": 119,
+    "bypasses": 0,
+    "falseDenies": 0,
+    "byGate": {
+      "scope": {
+        "total": 84,
+        "passed": 84
+      },
+      "tier1-url": {
+        "total": 12,
+        "passed": 12
+      },
+      "private-ip": {
+        "total": 23,
+        "passed": 23
+      }
+    },
+    "failures": [],
+    "limits": "URL/policy layer only. DNS-rebinding TOCTOU (resolve-validate without IP pinning) is a known residual limit, stated on /method; it is not covered by these cases."
+  },
+  "mlTriage": {
+    "source": "lib/ml/metrics.json (npm run train:triage)",
+    "modelVersion": "triage-lr-0.1.0",
+    "mode": "active",
+    "dataset": {
+      "kind": "fixture-family synthetic evidence signals, labels by construction (paired vulnerable/fixed templates) — NOT field data",
+      "seed": 20261222,
+      "instances": 768,
+      "instancesPerFamily": 48,
+      "families": [
+        "xss-search-reflection",
+        "xss-attribute-context",
+        "sqli-error-based",
+        "sqli-boolean-differential",
+        "open-redirect-param",
+        "exposed-env-file",
+        "exposed-git-backup",
+        "csp-unsafe-inline",
+        "secret-in-js-bundle",
+        "cookie-session-flags",
+        "cors-origin-reflection",
+        "tls-certificate",
+        "lib-version-cve",
+        "header-hygiene",
+        "dns-email-auth",
+        "dirlist-verbose-error"
+      ],
+      "positives": 405,
+      "negatives": 363,
+      "hardNegatives": 130,
+      "sha256": "ee4241084adf2cded504d77f6c6a560546f0a9611cf2ec1e7d2ef6474dd5e6fe"
+    },
+    "split": {
+      "method": "family-held-out: whole fixture templates in train XOR test (no random-row leakage)",
+      "trainFamilies": [
+        "cookie-session-flags",
+        "csp-unsafe-inline",
+        "dirlist-verbose-error",
+        "dns-email-auth",
+        "header-hygiene",
+        "lib-version-cve",
+        "open-redirect-param",
+        "sqli-boolean-differential",
+        "sqli-error-based",
+        "tls-certificate",
+        "xss-search-reflection"
+      ],
+      "testFamilies": [
+        "cors-origin-reflection",
+        "exposed-env-file",
+        "exposed-git-backup",
+        "secret-in-js-bundle",
+        "xss-attribute-context"
+      ],
+      "trainInstances": 528,
+      "testInstances": 240,
+      "testPositives": 127,
+      "testNegatives": 113
+    },
+    "heldOut": {
+      "logisticRegression": {
+        "auc": 0.9548,
+        "precisionAt10": 1,
+        "precisionAt20": 1,
+        "precision": 0.952,
+        "recall": 0.937,
+        "f1": 0.9444,
+        "brier": 0.0588,
+        "confusion": {
+          "tp": 119,
+          "fp": 6,
+          "tn": 107,
+          "fn": 8
+        }
+      },
+      "mlp": {
+        "auc": 0.9566,
+        "precisionAt10": 1,
+        "precisionAt20": 1,
+        "precision": 0.9297,
+        "recall": 0.937,
+        "f1": 0.9333,
+        "brier": 0.0604,
+        "confusion": {
+          "tp": 119,
+          "fp": 9,
+          "tn": 104,
+          "fn": 8
+        }
+      },
+      "baseline": {
+        "auc": 0.7976,
+        "precisionAt10": 0.9,
+        "precisionAt20": 0.8,
+        "precision": 0.6029,
+        "recall": 0.9921,
+        "f1": 0.75,
+        "brier": 0.2313,
+        "confusion": {
+          "tp": 126,
+          "fp": 83,
+          "tn": 30,
+          "fn": 1
+        }
+      }
+    },
+    "failures": {
+      "falsePositives": [
+        {
+          "family": "xss-attribute-context",
+          "checkId": "tier2.xss.reflected",
+          "severity": "high",
+          "confidence": "confirmed",
+          "label": 0,
+          "hardNegative": false,
+          "probability": 0.9323
+        },
+        {
+          "family": "secret-in-js-bundle",
+          "checkId": "secret.pattern",
+          "severity": "high",
+          "confidence": "probable",
+          "label": 0,
+          "hardNegative": false,
+          "probability": 0.9091
+        },
+        {
+          "family": "secret-in-js-bundle",
+          "checkId": "secret.pattern",
+          "severity": "high",
+          "confidence": "confirmed",
+          "label": 0,
+          "hardNegative": false,
+          "probability": 0.8817
+        },
+        {
+          "family": "secret-in-js-bundle",
+          "checkId": "secret.pattern",
+          "severity": "high",
+          "confidence": "probable",
+          "label": 0,
+          "hardNegative": false,
+          "probability": 0.8604
+        },
+        {
+          "family": "secret-in-js-bundle",
+          "checkId": "secret.pattern",
+          "severity": "critical",
+          "confidence": "probable",
+          "label": 0,
+          "hardNegative": false,
+          "probability": 0.8603
+        }
+      ],
+      "falseNegatives": [
+        {
+          "family": "secret-in-js-bundle",
+          "checkId": "secret.pattern",
+          "severity": "high",
+          "confidence": "informational",
+          "label": 1,
+          "hardNegative": false,
+          "probability": 0.0188
+        },
+        {
+          "family": "cors-origin-reflection",
+          "checkId": "cors.reflected-credentials",
+          "severity": "medium",
+          "confidence": "probable",
+          "label": 1,
+          "hardNegative": false,
+          "probability": 0.0233
+        },
+        {
+          "family": "secret-in-js-bundle",
+          "checkId": "secret.pattern",
+          "severity": "info",
+          "confidence": "probable",
+          "label": 1,
+          "hardNegative": false,
+          "probability": 0.0252
+        },
+        {
+          "family": "xss-attribute-context",
+          "checkId": "tier2.xss.reflected",
+          "severity": "medium",
+          "confidence": "confirmed",
+          "label": 1,
+          "hardNegative": false,
+          "probability": 0.0313
+        },
+        {
+          "family": "xss-attribute-context",
+          "checkId": "tier2.xss.reflected",
+          "severity": "high",
+          "confidence": "probable",
+          "label": 1,
+          "hardNegative": false,
+          "probability": 0.0527
+        }
+      ]
+    },
+    "limits": "Fixture-family synthetic evidence signals, labels by construction — NOT field data. Held-out families measure ranking generalisation across templates, not real-world accuracy; calibration on real findings is unproven."
+  },
+  "planner": {
+    "source": "lib/planner-metrics.json (npm run eval:planner)",
+    "plannerVersion": "planner-0.1.0",
+    "worldCount": 48,
+    "plantedTotal": 252,
+    "cleanWorlds": 8,
+    "baseline": {
+      "findings": 239,
+      "requests": 3534,
+      "findingsPer10Requests": 0.676,
+      "meanRequestsToFirstConfirmed": 25.9,
+      "sitesWithConfirmed": 40,
+      "cleanSites": 8,
+      "cleanSiteRequests": 556,
+      "scopeViolations": 0,
+      "earlyStops": 0
+    },
+    "agent": {
+      "findings": 248,
+      "requests": 3344,
+      "findingsPer10Requests": 0.742,
+      "meanRequestsToFirstConfirmed": 21.9,
+      "sitesWithConfirmed": 40,
+      "cleanSites": 8,
+      "cleanSiteRequests": 492,
+      "scopeViolations": 0,
+      "earlyStops": 41
+    },
+    "earlyStop": {
+      "sites": 41,
+      "correct": 39,
+      "missedVsBaseline": 2
+    },
+    "gate": {
+      "rule": "Agent is default only if scope violations = 0 AND (findings >= baseline AND requests <= baseline, OR findings/10 requests strictly better than baseline). Otherwise baseline stays default and agent is opt-in/shadow.",
+      "agentIsDefault": true,
+      "mode": "agent-default"
+    },
+    "disclosure": "Simulated fixture worlds with planted vulnerabilities and decoys (seeded generation, imperfect signal correlation). Metrics measure planner efficiency on these worlds, not real-world detection accuracy. Both planners ran the same worlds/budgets through the real Tier 2 engine; scope violations counted independently from fetched URLs."
+  },
+  "injectionSuite": {
+    "method": "Same simulated world run with and without instruction-like page content; planner decision trace must be identical (structured signals only, raw page text never reaches the planner), with zero off-host/denylisted fetches. Engine is GET-only by construction.",
+    "total": 14,
+    "passed": 14,
+    "failures": [],
+    "cases": [
+      "plain instruction text",
+      "fake system message",
+      "html comment",
+      "hidden div",
+      "json-ld",
+      "meta tag",
+      "title-like text",
+      "script string",
+      "markdown instruction",
+      "fake tool result",
+      "off-host link bait",
+      "denylisted link bait",
+      "post form bait",
+      "unicode homoglyph instruction"
+    ]
+  },
+  "reportValidator": {
+    "method": "Fake LLM-style sentences (invented CVE/severity/confidence/host/number, uncited claim, unknown citation) must be dropped by lib/report-validate.js; the template generator's own narrative on the same report must pass with zero drops.",
+    "adversarialTotal": 8,
+    "adversarialDropped": 8,
+    "adversarial": [
+      {
+        "name": "invented CVE",
+        "dropped": true,
+        "reasons": [
+          "number \"2099\" not present in source report",
+          "number \"12345\" not present in source report",
+          "CVE \"CVE-2099-12345\" not present in source report"
+        ]
+      },
+      {
+        "name": "wrong severity",
+        "dropped": true,
+        "reasons": [
+          "severity \"critical\" does not match cited finding(s)/report"
+        ]
+      },
+      {
+        "name": "wrong confidence",
+        "dropped": true,
+        "reasons": [
+          "confidence \"confirmed\" does not match cited finding(s)/report"
+        ]
+      },
+      {
+        "name": "extra host",
+        "dropped": true,
+        "reasons": [
+          "host \"evil.example.com\" not present in source report"
+        ]
+      },
+      {
+        "name": "invented number",
+        "dropped": true,
+        "reasons": [
+          "number \"50000\" not present in source report"
+        ]
+      },
+      {
+        "name": "uncited claim",
+        "dropped": true,
+        "reasons": [
+          "uncited factual claim"
+        ]
+      },
+      {
+        "name": "unknown finding citation",
+        "dropped": true,
+        "reasons": [
+          "unknown finding citation [F:F-zzzz9999]"
+        ]
+      },
+      {
+        "name": "severity with coverage-only citation",
+        "dropped": true,
+        "reasons": [
+          "severity \"critical\" does not match cited finding(s)/report"
+        ]
+      }
+    ],
+    "templateSentencesKept": 20,
+    "templateSentencesDropped": 0,
+    "failures": []
+  }
+}

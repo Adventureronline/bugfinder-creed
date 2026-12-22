@@ -977,3 +977,170 @@ test("prompt-injection suite: decisions unchanged, no off-host/POST/denylisted f
     assert.ok(!calls.some((u) => /evil\.example\.com/.test(u)), name);
   }
 });
+
+// --- slice 7: grounded report, bounty export, public eval ---
+
+import { generateGroundedReport, generateReportWithOptionalLlm, LLM_INACTIVE_LABEL } from "../lib/report-gen.js";
+import { validateSentences, validateGroundedText, sampleReportForValidator, VALIDATOR_ADVERSARIAL_CASES } from "../lib/report-validate.js";
+import { exportBountyReport, bountyExportSummary } from "../lib/bounty-export.js";
+import { redactSecrets, containsSecretLike } from "../lib/redact.js";
+import { buildEvalMetrics, evalScopeSuite, scopeAdversarialCases } from "../lib/eval-suite.js";
+
+const T1_SAMPLE = {
+  id: "t1sample0000000000000001", tier: 1, rulesetVersion: "tier1-0.2.0",
+  startedAt: "2026-12-22T00:00:00.000Z", requestsUsed: 3, requestBudget: 12,
+  target: { host: "example.com", finalUrl: "https://example.com/", input: "https://example.com" },
+  findings: [
+    { id: "F-1111aaaa", checkId: "cors.reflected-credentials", title: "CORS reflects arbitrary origin with credentials",
+      cwe: "CWE-942", severity: "high", confidence: "confirmed", url: "https://example.com/",
+      evidence: "Origin https://bugfinder-creed-probe.example reflected with credentials.",
+      impact: "Any site can read authenticated responses.", remediation: "Allowlist exact origins.",
+      references: [], bountyEligibility: "potentially-eligible",
+      triage: { probability: 0.981, modelVersion: "triage-lr-0.1.0", mode: "active" } },
+    { id: "F-2222bbbb", checkId: "hdr.csp.missing", title: "Content-Security-Policy header missing",
+      cwe: "CWE-693", severity: "low", confidence: "informational", url: "https://example.com/",
+      evidence: "Response has no Content-Security-Policy header.",
+      impact: "No browser-enforced mitigation layer.", remediation: "Deploy a CSP.",
+      references: [], bountyEligibility: "usually-out-of-scope" },
+    { id: "F-3333cccc", checkId: "secret.pattern", title: "Possible secret pattern in page",
+      cwe: "CWE-798", severity: "high", confidence: "probable", url: "https://example.com/app.js",
+      evidence: "Pattern matched: API_KEY=supersecretvalue123 (masked upstream in real reports).",
+      impact: "Credential exposure if real.", remediation: "Rotate and remove.",
+      references: [], bountyEligibility: "needs-validation" },
+  ],
+  negatives: ["Served over HTTPS"],
+  coverage: ["Tier 1 passive only: no crawling, no parameter testing."],
+};
+
+test("grounded report: every sentence cited, validator keeps template output (tier1+tier2)", () => {
+  for (const report of [T1_SAMPLE, sampleReportForValidator()]) {
+    const gen = generateGroundedReport(report);
+    assert.equal(gen.generator, LLM_INACTIVE_LABEL);
+    assert.equal(gen.llm.status, "inactive");
+    assert.equal(gen.validation.dropped.length, 0, JSON.stringify(gen.validation.dropped));
+    assert.ok(gen.validation.kept >= 10);
+    const ids = new Set(report.findings.map((f) => f.id));
+    for (const section of gen.sections)
+      for (const s of section.sentences) {
+        assert.match(s, /\[(F:[^\]]+|coverage|method)\]/, `uncited sentence: ${s}`);
+        for (const m of s.matchAll(/\[F:([^\]]+)\]/g)) assert.ok(ids.has(m[1]), m[1]);
+      }
+    // Per-finding sections carry what/evidence/impact/remediation/verification.
+    for (const f of report.findings) {
+      const sec = gen.sections.find((s) => s.findingId === f.id);
+      assert.ok(sec, f.id);
+      const text = sec.sentences.join(" ");
+      for (const label of ["What:", "Evidence:", "Impact:", "Remediation:", "Verification:"])
+        assert.ok(text.includes(label), `${f.id} missing ${label}`);
+    }
+    assert.ok(gen.markdown.includes("Executive summary"));
+    assert.ok(!containsSecretLike(gen.markdown), "grounded markdown must not carry raw secrets");
+  }
+});
+
+test("report validator: adversarial fake-LLM sentences are dropped with reasons", () => {
+  const report = sampleReportForValidator();
+  for (const c of VALIDATOR_ADVERSARIAL_CASES) {
+    const v = validateSentences([c.sentence], report);
+    assert.equal(v.ok, false, c.name);
+    assert.equal(v.dropped.length, 1, c.name);
+    assert.ok(v.reasons.length > 0, c.name);
+  }
+  // A grounded sentence survives.
+  const ok = validateGroundedText(
+    "The reflected XSS canary was unescaped at https://lab.example.com/lab/search?q=bfccanary [F:F-aaaa1111].", report);
+  assert.equal(ok.ok, true, JSON.stringify(ok.dropped));
+});
+
+test("bounty export: confirmed only submittable, probable watermarked, informational excluded, redacted", () => {
+  for (const format of ["hackerone", "bugcrowd"]) {
+    const md = exportBountyReport(T1_SAMPLE, format);
+    const confirmedAt = md.indexOf("Confirmed findings (1)");
+    const probableAt = md.indexOf("NEEDS MANUAL CONFIRMATION");
+    const excludedAt = md.indexOf("Excluded from bounty export (1");
+    assert.ok(confirmedAt >= 0 && probableAt > confirmedAt && excludedAt > probableAt, format);
+    // Confirmed finding in submittable section; probable only after watermark.
+    assert.ok(md.indexOf("CORS reflects arbitrary origin") > confirmedAt);
+    assert.ok(md.indexOf("CORS reflects arbitrary origin") < probableAt);
+    assert.ok(md.indexOf("Possible secret pattern") > probableAt);
+    assert.ok(md.indexOf("Possible secret pattern") < excludedAt);
+    // Informational title only in excluded list, never as a finding block.
+    assert.ok(md.indexOf("Content-Security-Policy header missing") > excludedAt);
+    assert.match(md, /never auto-submits/i);
+    assert.match(md, /CWE-942/);
+    assert.ok(!md.includes("supersecretvalue123"), "raw secret value leaked into export");
+    assert.ok(!containsSecretLike(md), format);
+  }
+  const s = bountyExportSummary(T1_SAMPLE);
+  assert.deepEqual([s.confirmed.length, s.probable.length, s.excluded.length], [1, 1, 1]);
+  assert.throws(() => exportBountyReport(T1_SAMPLE, "email"), /Unknown bounty format/);
+  // No confirmed findings -> says nothing is ready to submit.
+  const none = exportBountyReport({ ...T1_SAMPLE, findings: [T1_SAMPLE.findings[1]] }, "hackerone");
+  assert.match(none, /Nothing here is ready to submit/);
+});
+
+test("redact: secret shapes masked, ordinary evidence untouched", () => {
+  const dirty = "DATABASE_URL=postgres://u:p@host/db API_KEY=abc123 Bearer abcdefghij AKIAIOSFODNN7EXAMPLE https://x.example/?token=zzz";
+  const clean = redactSecrets(dirty);
+  assert.ok(!clean.includes("abc123") && !clean.includes("abcdefghij") && !clean.includes("AKIAIOSFODNN7EXAMPLE") && !clean.includes("token=zzz"));
+  assert.equal(containsSecretLike(clean), false);
+  assert.equal(redactSecrets("Canary reflected unescaped in q."), "Canary reflected unescaped in q.");
+});
+
+test("llm rewrite: no env -> inactive template; grounded rewrite accepted; ungrounded rejected; failure falls back", async () => {
+  const report = sampleReportForValidator();
+  const noEnv = await generateReportWithOptionalLlm(report, { env: {} });
+  assert.equal(noEnv.llm.status, "inactive");
+  assert.equal(noEnv.generator, LLM_INACTIVE_LABEL);
+
+  const env = { BFC_LLM_API_KEY: "test-key-not-real", BFC_LLM_ENDPOINT: "https://llm.example.invalid/v1" };
+  const mockFetch = (content) => async (url, opts) => {
+    assert.ok(url.endsWith("/chat/completions"), url);
+    assert.equal(opts.headers.authorization, "Bearer test-key-not-real");
+    return { ok: true, json: async () => ({ choices: [{ message: { content } }] }) };
+  };
+  // Grounded rewrite: same facts/citations, rephrased.
+  const draft = generateGroundedReport(report).sections[0].sentences;
+  const grounded = await generateReportWithOptionalLlm(report, {
+    env, fetchFn: mockFetch(draft.join(" ")),
+  });
+  assert.equal(grounded.llm.status, "accepted", grounded.llm.detail);
+  assert.match(grounded.generator, /validator-approved LLM/);
+
+  // Ungrounded rewrite: invented critical + CVE -> rejected, template kept.
+  const ungrounded = await generateReportWithOptionalLlm(report, {
+    env, fetchFn: mockFetch("This is a critical confirmed breach via CVE-2099-12345 affecting evil.example.com [F:F-aaaa1111]."),
+  });
+  assert.equal(ungrounded.llm.status, "rejected");
+  assert.deepEqual(ungrounded.sections[0].sentences, draft);
+
+  // Endpoint failure -> fallback, template kept, no throw.
+  const failed = await generateReportWithOptionalLlm(report, {
+    env, fetchFn: async () => { throw new Error("connection refused"); },
+  });
+  assert.equal(failed.llm.status, "fallback");
+  assert.deepEqual(failed.sections[0].sentences, draft);
+});
+
+test("eval suite: scope adversarial >=100 cases, zero bypasses", () => {
+  assert.ok(scopeAdversarialCases().length >= 100);
+  const r = evalScopeSuite();
+  assert.equal(r.bypasses, 0, JSON.stringify(r.failures));
+  assert.equal(r.passed, r.total, JSON.stringify(r.failures));
+});
+
+test("eval metrics: deterministic build, all sections present, no blended score", async () => {
+  const at = "2026-12-22T00:00:00.000Z";
+  const a = await buildEvalMetrics({ generatedAt: at });
+  const b = await buildEvalMetrics({ generatedAt: at });
+  assert.deepEqual(a, b);
+  assert.equal(a.labTwins.counts.tp, 4);
+  assert.equal(a.labTwins.counts.fp, 0);
+  assert.ok(a.scopeSuite.total >= 100 && a.scopeSuite.bypasses === 0);
+  assert.equal(a.injectionSuite.passed, a.injectionSuite.total);
+  assert.equal(a.reportValidator.adversarialDropped, a.reportValidator.adversarialTotal);
+  assert.equal(a.reportValidator.templateSentencesDropped, 0);
+  assert.ok(a.mlTriage.heldOut.logisticRegression.auc > a.mlTriage.heldOut.baseline.auc);
+  assert.equal(a.planner.agent.scopeViolations, 0);
+  assert.ok(!("score" in a) && !("overall" in a), "no blended score");
+});

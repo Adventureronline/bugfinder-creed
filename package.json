@@ -8,7 +8,8 @@
     "start": "next start",
     "test": "node --test tests/core.test.mjs",
     "train:triage": "node scripts/train-triage.mjs",
-    "eval:planner": "node scripts/eval-planner.mjs"
+    "eval:planner": "node scripts/eval-planner.mjs",
+    "eval": "node scripts/run-eval.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",

@@ -1,5 +1,6 @@
 "use client";
 import { FindingCard } from "./Report.js";
+import { GroundedReport, BountyExportButtons } from "./GroundedReport.js";
 export function Tier2Report({ report }) {
   const s = report.summary || {};
   const planner = report.planner || null;
@@ -58,5 +59,7 @@ export function Tier2Report({ report }) {
       </ol></div> : null}
     <div className="card"><h3>Coverage &amp; limits</h3>
       <ul>{report.coverage.map((c) => <li key={c}>{c}</li>)}</ul></div>
+    <GroundedReport report={report} />
+    <BountyExportButtons report={report} />
   </div>);
 }

@@ -2,6 +2,7 @@
 import { use } from "react";
 import { useScan, Tabs, Missing, download, toMarkdown, truncateText } from "../../../components/Report.js";
 import { toSarif } from "../../../lib/sarif.js";
+import { GroundedReport, BountyExportButtons } from "../../../components/GroundedReport.js";
 export default function Overview({ params }) {
   const { id } = use(params); const { scan, missing } = useScan(id);
   if (missing) return <Missing />; if (!scan) return <p className="muted">Loading report…</p>;
@@ -57,5 +58,7 @@ export default function Overview({ params }) {
       <button className="btn ghost" onClick={() => download(`bugfinder-${scan.id}.sarif`, JSON.stringify(toSarif(scan), null, 2), "application/sarif+json")}>Download SARIF</button>{" "}
       <a className="btn ghost" href={`/scan/${id}/findings`}>View {scan.findings.length} findings →</a>
     </p>
+    <GroundedReport report={scan} />
+    <BountyExportButtons report={scan} />
   </div>);
 }
