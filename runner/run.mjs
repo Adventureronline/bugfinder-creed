@@ -121,6 +121,8 @@ export function parseArgs(argv) {
     else if (a === "--cache-authenticated") args.cacheAuthenticated = true;
     else if (a === "--websocket-url") args.websocketUrl = argv[++i];
     else if (a === "--websocket-no-auth-expected") args.websocketAuthExpected = false;
+    else if (a === "--auth-crawl") args.authCrawl = true;
+    else if (a === "--authz-matrix") args.authzMatrix = true;
     else if (a === "--blind-ssrf") args.blindSsrf = true;
     else if (a === "--canary-base") { args.blindSsrf = true; args.canaryBase = argv[++i]; }
     else if (a === "--nuclei") args.nuclei = true;
@@ -299,6 +301,18 @@ Options:
                             wss://.../lab/ws (safe twin /lab/ws-safe;
                             HTTP mock — Next handlers cannot
                             complete an upgrade)
+  --auth-crawl / --authz-matrix
+                            Phase 7A opt-ins: stateful per-identity
+                            crawl unauth/A/B (<=10 pages each, jar/
+                            headers, logout never followed, expiry
+                            detected, role profiles compared) and
+                            authorization matrix unauth/A/B x object
+                            endpoints (IDOR pair + discovered, <=6)
+                            x GET, horizontal/vertical, hash-only.
+                            Needs --auth-flow or BFC_AUTH_A/B.
+                            Lab: --idor-a-url .../lab/authz/1
+                            --idor-b-url .../lab/authz/2 (safe twin
+                            /lab/authz-safe/*)
   --blind-ssrf --canary-base https://bugfinder-creed.vercel.app
                             Inject signed canary URLs into URL-like params;
                             tokens minted/polled via the canary deployment
@@ -404,6 +418,8 @@ export async function runRunner(opts = {}) {
     xxe: Boolean(opts.xxeUrl || opts.xxeData !== undefined),
     cache: Boolean(opts.cacheUrl || opts.cacheData !== undefined),
     websocket: Boolean(opts.websocketUrl || opts.websocketData !== undefined),
+    authCrawl: opts.authCrawl === true,
+    authzMatrix: opts.authzMatrix === true,
   };
   // Phase 4B credentials: env only. Flags reference env var NAMES,
   // never values, so secrets stay out of shell history/process lists.

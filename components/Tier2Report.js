@@ -1,6 +1,7 @@
 "use client";
 import { FindingCard } from "./Report.js";
 import { GroundedReport, BountyExportButtons } from "./GroundedReport.js";
+import { Phase7Sections, FixVerifyButtons } from "./Phase7Report.js";
 export function Tier2Report({ report }) {
   const s = report.summary || {};
   const planner = report.planner || null;
@@ -42,6 +43,7 @@ export function Tier2Report({ report }) {
             <span className={`badge conf-${f.confidence}`}>{f.confidence}</span> {f.title}
           </summary>
           <FindingCard f={f} />
+          {report.persisted ? <FixVerifyButtons reportId={report.id} finding={f} /> : null}
         </details>))}
     <div className="card"><h3>Checks that ran clean</h3>
       {report.negatives.length
@@ -58,6 +60,7 @@ export function Tier2Report({ report }) {
             {t.reasons?.length ? <> · <span className="muted">{t.reasons.join(", ")}</span></> : null}
             {" "}<span className="muted">(requests so far: {t.requestsUsedAfter})</span></li>))}
       </ol></div> : null}
+    <Phase7Sections report={report} />
     {report.advanced && (report.advanced.idor?.length || report.advanced.graphql ||
       report.advanced.corsDeep || report.advanced.rateLimit || report.advanced.seeds?.supplied ||
       report.advanced.storedXss?.length || report.advanced.domXss?.length ||
@@ -66,7 +69,7 @@ export function Tier2Report({ report }) {
       report.advanced.workflow || report.advanced.race || report.advanced.graphqlDeep ||
       report.advanced.upload || report.advanced.ssti?.length || report.advanced.xxe ||
       report.advanced.cache || report.advanced.websocket) ? (
-      <div className="card"><h3>Advanced checks (Phase 2B/3B/4B/5A/5B/5C/6A/6B)</h3>
+      <div className="card"><h3>Advanced checks (Phase 2B/3B/4B/5A/5B/5C/6A/6B/7A)</h3>
         {report.advanced.seeds?.supplied ? <p className="muted small">Seeds: {report.advanced.seeds.supplied} supplied, {report.advanced.seeds.queued} queued, {report.advanced.seeds.dropped} dropped (never fetched).</p> : null}
         {(report.advanced.auth?.aHeaderNames?.length || report.advanced.auth?.bHeaderNames?.length) ?
           <p className="muted small">Test-account headers used (names only, values never stored): A [{report.advanced.auth.aHeaderNames.join(", ")}] · B [{report.advanced.auth.bHeaderNames.join(", ")}]</p> : null}

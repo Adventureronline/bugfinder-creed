@@ -391,3 +391,21 @@ this runner's role: bug-bounty program-scope active testing still runs
 only here, from the hunter's own machine, behind the automation and
 attestation gates above — the hosted API never scans third-party bounty
 targets, and an API key never widens Tier 2 scope.
+
+## Phase 7A: stateful auth crawl + authorization matrix
+
+`--auth-crawl` crawls per identity (unauth/A/B, ≤10 pages each) with
+the auth-flow cookie jar or `BFC_AUTH_A/B` headers attached; logout
+links are never followed, session expiry is detected and labelled,
+and per-role route profiles are compared in the report.
+`--authz-matrix` runs unauth/A/B × object endpoints (the
+`--idor-a-url/--idor-b-url` pair plus discovered object URLs, ≤6)
+× GET with horizontal/vertical verdicts (hash-only bodies). Both are
+opt-in, need an authenticated identity (`--auth-flow` with env
+credentials or auth headers), and sit behind the same program-scope,
+automation and attestation gates. Every report also carries the
+Phase 7A scope-policy snapshot + decision log, redacted replay
+corpus, and coverage ledger. Lab proof: `--idor-a-url
+https://bugfinder-creed.vercel.app/lab/authz/1 --idor-b-url
+https://bugfinder-creed.vercel.app/lab/authz/2 --authz-matrix`
+(vulnerable) vs `/lab/authz-safe/*` (owner-only, clean).

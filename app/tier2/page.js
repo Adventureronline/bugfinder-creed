@@ -97,6 +97,9 @@ export default function Tier2() {
   const [checkWebsocket, setCheckWebsocket] = useState(false);
   const [websocketPath, setWebsocketPath] = useState("");
   const [websocketAuthExpected, setWebsocketAuthExpected] = useState(true);
+  // Phase 7A stateful auth crawl + authorization matrix (opt-in).
+  const [checkAuthCrawl, setCheckAuthCrawl] = useState(false);
+  const [checkAuthzMatrix, setCheckAuthzMatrix] = useState(false);
   const timer = useRef(null);
   useEffect(() => () => clearInterval(timer.current), []);
 
@@ -164,7 +167,8 @@ export default function Tier2() {
         authFlow: checkAuthFlow, workflow: checkWorkflow, race: checkRace,
         graphqlDeep: checkGraphqlDeep, upload: checkUpload,
         ssti: checkSsti, xxe: checkXxe,
-        cache: checkCache, websocket: checkWebsocket },
+        cache: checkCache, websocket: checkWebsocket,
+        authCrawl: checkAuthCrawl, authzMatrix: checkAuthzMatrix },
       ...(checkAuthFlow ? { authFlow: {
         ...(loginPath.trim() ? { loginUrl: abs(loginPath) } : {}),
         ...(protectedPath.trim() ? { protectedUrl: abs(protectedPath) } : {}),
@@ -182,7 +186,7 @@ export default function Tier2() {
       ...(protectedPath.trim() ? { protectedUrl: abs(protectedPath) } : {}),
       ...(checkAuthHardening && resetToken.trim() ? { resetTokenSample: resetToken.trim() } : {}),
       ...(checkApiFuzz && massAssignPath.trim() ? { massAssignmentUrl: abs(massAssignPath) } : {}),
-      ...(checkIdor && idorAUrl.trim() && idorBUrl.trim()
+      ...((checkIdor || checkAuthzMatrix) && idorAUrl.trim() && idorBUrl.trim()
         ? { idorObjects: [{ aUrl: abs(idorAUrl), bUrl: abs(idorBUrl) }] } : {}),
       ...(checkGraphql && graphqlPath.trim() ? { graphqlUrl: abs(graphqlPath) } : {}),
       ...(checkRateLimit && rateLimitPath.trim() ? { rateLimitUrl: abs(rateLimitPath) } : {}),
@@ -458,6 +462,12 @@ export default function Tier2() {
         <label className="small"><input type="checkbox" checked={websocketAuthExpected} onChange={(e) => setWebsocketAuthExpected(e.target.checked)} />{" "}
           Endpoint should require auth (unauthenticated acceptance is a finding)</label>
       </div>}
+      <hr />
+      <p className="muted small"><strong>Phase 7A stateful auth crawl + authorization matrix</strong> — needs an authenticated identity: enable Phase 4B auth flow with your test accounts, or supply Account A/B headers above. <strong>Auth crawl:</strong> per-identity crawl (unauth/A/B, ≤10 pages each) with the session cookie jar attached; logout links are never followed; session expiry (login redirect/form, 401) is detected and labelled; per-role route profiles compared. <strong>Authorization matrix:</strong> unauth/A/B × object endpoints (IDOR pair fields above + discovered object URLs, ≤6) × GET; horizontal = cross-account owner-like read, vertical = unauthenticated owner-like read / admin-shaped reachability; bodies hash-compared only. Every report also carries a scope-policy snapshot + decision log, redacted replay corpus, and coverage ledger with blind spots.</p>
+      <p className="small"><label><input type="checkbox" checked={checkAuthCrawl} onChange={(e) => setCheckAuthCrawl(e.target.checked)} />{" "}
+        <strong>Stateful authenticated crawl</strong> — lab: auth flow login <span className="mono">/lab/login</span> then crawl; account page links object + logout (logout must be skipped).</label></p>
+      <p className="small"><label><input type="checkbox" checked={checkAuthzMatrix} onChange={(e) => setCheckAuthzMatrix(e.target.checked)} />{" "}
+        <strong>Authorization matrix</strong> — lab twins: <span className="mono">/lab/authz/1</span>+<span className="mono">/lab/authz/2</span> (anyone reads any object) vs <span className="mono">/lab/authz-safe/1</span> (owner-only; A=<span className="mono">x-lab-user: alice</span>, B=<span className="mono">x-lab-user: bob</span> in IDOR fields above).</label></p>
     </details>
     {busy && <div className="progress" role="status"><strong>Actively checking {url}</strong>
       <div className="muted small">Crawling, then canary/differential/redirect/exposed-file probes with ≥200ms spacing. Budget ≤120 requests / ≤90s — this bar is elapsed time, not a made-up percentage.</div>

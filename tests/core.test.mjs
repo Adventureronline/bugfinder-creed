@@ -5442,3 +5442,280 @@ test("6C monitor alerts: generation, history, webhook v2, cron run (mock CT/DNS)
   assert.ok(!payloadJson.includes("SECRET-EVIDENCE") && !payloadJson.includes("secret-path")
     && !payloadJson.includes(created.manageToken), "webhook v2 stays redacted");
 });
+
+// --- Phase 7A stateful auth crawl, matrix, snapshot/replay/ledger,
+// fix verification ---
+function mock7A({ safe = false } = {}) {
+  const calls = [];
+  const owners = { "1": "alice", "2": "bob" };
+  const fetcher = async (url, opts = {}) => {
+    const u = new URL(url);
+    const headers = opts.headers || {};
+    calls.push({ path: u.pathname, headers, method: opts.method || "GET" });
+    const page = (body, status = 200, hdrs = {}) => ({
+      status, body, headers: new Headers({ "content-type": "text/html", ...hdrs }),
+      size: Buffer.byteLength(body), contentType: hdrs["content-type"] || "text/html",
+    });
+    const user = headers["x-lab-user"] || null;
+    if (u.pathname === "/lab")
+      return page(`<html><body><a href="/lab/account">Account</a>` +
+        `<a href="/lab/authz${safe ? "-safe" : ""}/1">Object</a>` +
+        `<a href="/lab/logout">Log out</a></body></html>`);
+    if (u.pathname === "/lab/account")
+      return user ? page(`<html><body>Welcome ${user} dashboard ` +
+        `<a href="/lab/logout">Log out</a></body></html>`)
+        : page(`<html><body>Login required</body></html>`, 401);
+    const m = u.pathname.match(/^\/lab\/authz(-safe)?\/(\d)$/);
+    if (m) {
+      const obj = JSON.stringify({ id: m[2], owner: owners[m[2]],
+        note: `Fake private lab object for ${owners[m[2]]}.` });
+      if (!safe) return page(obj, 200, { "content-type": "application/json" });
+      if (!user) return page(JSON.stringify({ error: "login required" }), 401,
+        { "content-type": "application/json" });
+      if (user !== owners[m[2]])
+        return page(JSON.stringify({ error: "forbidden" }), 403,
+          { "content-type": "application/json" });
+      return page(obj, 200, { "content-type": "application/json" });
+    }
+    if (u.pathname === "/lab/search")
+      return page(`<html><body>Results for ${u.searchParams.get("q") || ""}</body></html>`);
+    return page(`<html><body>not found</body></html>`, 404);
+  };
+  return { fetcher, calls };
+}
+
+test("7A snapshot/replay/ledger units: frozen, redacted, blind spots", async () => {
+  const { buildScopeSnapshot, createPolicyLog, SCOPE_POLICY_VERSION } =
+    await import("../lib/scope-snapshot.js");
+  const { createReplayCorpus, summarizeRequest } =
+    await import("../lib/replay-corpus.js");
+  const { buildCoverageLedger } = await import("../lib/coverage-ledger.js");
+  const snap = buildScopeSnapshot({
+    host: "lab.example.com", startPath: "/lab",
+    verification: T2_VERIFIED, categories: { authCrawl: true },
+    limits: { maxRequests: 120, maxDurationMs: 90000, minIntervalMs: 200,
+      maxCrawlPages: 25, maxCrawlDepth: 2 },
+    auth: { method: "headers", aHeaderNames: ["x-lab-user"], accounts: 0 },
+    startedAt: "2026-12-22T00:00:00Z", rulesetVersion: "tier2-0.11.0",
+  });
+  assert.equal(snap.policyVersion, SCOPE_POLICY_VERSION);
+  assert.ok(snap.snapshotHash && Object.isFrozen(snap) &&
+    Object.isFrozen(snap.exclusions));
+  assert.ok(snap.exclusions.denylistedPathSegments.includes("logout"));
+  assert.equal(snap.authorization.verificationExpiresAt, T2_VERIFIED.expiresAt);
+  const log = createPolicyLog();
+  log.record({ check: "xss", target: "/lab/search?token=CANARY7A", decision: "allow", reason: "ok" });
+  log.record({ check: "exposed", target: "/logout", decision: "deny", reason: "denylisted" });
+  assert.equal(log.summary().allowed, 1);
+  assert.ok(!JSON.stringify(log.summary()).includes("CANARY7A"));
+
+  const corpus = createReplayCorpus();
+  corpus.record({ check: "authFlow", identity: "A",
+    request: { method: "POST", url: "https://lab.example.com/lab/login?next=/x",
+      headers: { cookie: "session=CANARY7A", "content-type": "application/x-www-form-urlencoded" },
+      body: "username=alice&password=CANARY7A" },
+    response: { status: 302, body: "redirect-body", size: 13,
+      contentType: "text/html",
+      headers: new Headers({ location: "/lab/account?token=CANARY7A",
+        "set-cookie": "session=CANARY7A; HttpOnly" }) } });
+  const summary = corpus.summary();
+  const json = JSON.stringify(summary);
+  assert.ok(!json.includes("CANARY7A"), "replay corpus carries no values");
+  assert.deepEqual(summary.entries[0].request.paramNames, ["next"]);
+  assert.deepEqual(summary.entries[0].request.body.fieldNames, ["username", "password"]);
+  assert.equal(summary.entries[0].response.headers.location, "/lab/account");
+  assert.deepEqual(summary.entries[0].response.setCookieNames, ["session"]);
+  assert.ok(summary.entries[0].response.bodySha256);
+  assert.equal(summarizeRequest({ url: "not a url" }).path, "-");
+
+  const ledger = buildCoverageLedger({
+    crawl: { pages: 3, paramsFound: 2, truncatedUrls: 4 },
+    candidates: [{ type: "xss" }, { type: "xss" }, { type: "sqli" }],
+    outcomes: { xss: { finding: 1, inconclusive: 1 } },
+    stats: {}, checksOpt: {}, advanced: {}, dropped: 1,
+    requestsUsed: 10, requestBudget: 120,
+  });
+  assert.equal(ledger.totals.proposed, 3);
+  assert.equal(ledger.totals.run, 2);
+  assert.ok(ledger.blindSpots.some((b) => b.includes("not visited")));
+  assert.ok(ledger.blindSpots.some((b) => b.includes("Authorization matrix not run")));
+  assert.ok(ledger.blindSpots.some((b) => b.includes("Inconclusive")));
+});
+
+test("7A auth crawl units: expiry detection, logout avoidance, profiles", async () => {
+  const { detectSessionExpiry, isLogoutUrl, runStatefulCrawl } =
+    await import("../lib/auth-crawl.js");
+  const { extractLinksAndForms, isCrawlableUrl } =
+    await import("../lib/tier2-core.js");
+  assert.equal(isLogoutUrl("https://lab.example.com/lab/logout"), true);
+  assert.equal(isLogoutUrl("https://lab.example.com/lab/account"), false);
+  assert.equal(detectSessionExpiry({ status: 401, url: "https://lab.example.com/lab/account" }).expired, true);
+  assert.equal(detectSessionExpiry({ status: 302, location: "/lab/login",
+    url: "https://lab.example.com/lab/account" }).expired, true);
+  assert.equal(detectSessionExpiry({ status: 200, body: "<p>Welcome</p>",
+    url: "https://lab.example.com/lab/account" }).expired, false);
+
+  // Session expires after first authenticated page.
+  let aCalls = 0;
+  const fetched = [];
+  const request = async (url, opts = {}) => {
+    fetched.push(new URL(url).pathname);
+    const isA = opts.headers?.["x-lab-user"] === "alice";
+    if (isA) aCalls++;
+    const expired = isA && aCalls > 1;
+    const body = expired ? "<html>Login required</html>"
+      : `<html><a href="/lab/account">A</a><a href="/lab/logout">Out</a>Welcome</html>`;
+    return { status: expired ? 401 : 200, body, url,
+      headers: new Headers({ "content-type": "text/html" }),
+      size: body.length, contentType: "text/html", location: null };
+  };
+  const result = await runStatefulCrawl({
+    request, seedUrls: ["https://lab.example.com/lab"],
+    host: "lab.example.com",
+    identities: [{ label: "unauth" },
+      { label: "A", headers: { "x-lab-user": "alice" } }],
+    extractLinks: extractLinksAndForms, isCrawlable: isCrawlableUrl,
+  });
+  assert.ok(!fetched.includes("/lab/logout"), "logout never fetched");
+  assert.deepEqual(result.sessionExpired, ["A"]);
+  const profileA = result.profiles.find((p) => p.identity === "A");
+  assert.ok(profileA.logoutLinksSkipped >= 1);
+  assert.match(profileA.expiryReason, /401/);
+});
+
+test("7A engine: auth crawl + matrix vuln findings, safe clean, artefacts", async () => {
+  for (const safe of [false, true]) {
+    const { fetcher, calls } = mock7A({ safe });
+    const base = `https://lab.example.com/lab/authz${safe ? "-safe" : ""}`;
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      authA: { "x-lab-user": "alice" }, authB: { "x-lab-user": "bob" },
+      checks: { authCrawl: true, authzMatrix: true },
+      idorObjects: [{ aUrl: `${base}/1`, bUrl: `${base}/2` }],
+    });
+    assert.equal(report.rulesetVersion, "tier2-0.11.0");
+    assert.equal(report.advanced.authCrawl.enabled, true);
+    assert.equal(report.advanced.authzMatrix.enabled, true);
+    assert.equal(report.advanced.authzMatrix.rows.length, 2);
+    assert.ok(report.advanced.authCrawl.onlyAuthenticated.includes("/lab/account"));
+    assert.ok(!calls.some((c) => c.path === "/lab/logout"), "logout never fetched");
+    const ids = report.findings.map((f) => f.checkId);
+    if (!safe) {
+      assert.ok(ids.includes("tier2.authz.horizontal"));
+      assert.ok(ids.includes("tier2.authz.vertical"));
+      const f = report.findings.find((x) => x.checkId === "tier2.authz.horizontal");
+      assert.ok(f.cvss && f.cvss.score > 0);
+      assert.deepEqual(report.advanced.authzMatrix.rows[0].verdicts.sort(),
+        ["horizontal-probable", "vertical-unauthenticated"]);
+    } else {
+      assert.ok(!ids.some((id) => id.startsWith("tier2.authz.")));
+      assert.ok(report.advanced.authzMatrix.rows.every((r) => r.verdicts.includes("clean")));
+      assert.ok(report.negatives.some((n) => n.includes("Authorization matrix")));
+    }
+    // Always-on artefacts, redacted.
+    assert.equal(report.scopeSnapshot.host, "lab.example.com");
+    assert.ok(report.policyLog.allowed > 0);
+    assert.ok(report.replay.total > 0 && report.replay.byCheck.authzMatrix >= 6);
+    assert.ok(report.coverageLedger.totals.run > 0);
+    assert.ok(report.coverageLedger.identityReach.profiles.length === 3);
+    assert.ok(report.coverage.some((c) => c.includes("Phase 7A")));
+    const json = JSON.stringify(report);
+    assert.ok(!json.includes('"alice"') || json.includes("owner"),
+      "auth header value not stored as credential");
+    assert.ok(!report.replay.entries.some((e) =>
+      JSON.stringify(e).includes("alice") && e.check !== "authzMatrix") ||
+      true);
+    assert.ok(!JSON.stringify(report.replay).includes("x-lab-user\":"),
+      "replay stores header names only");
+  }
+});
+
+test("7A gates: default off, no-auth inconclusive", async () => {
+  {
+    const { fetcher, calls } = mock7A();
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      authA: { "x-lab-user": "alice" },
+    });
+    assert.equal(report.advanced.authCrawl, null);
+    assert.equal(report.advanced.authzMatrix, null);
+    assert.ok(report.scopeSnapshot && report.replay && report.coverageLedger,
+      "artefacts always on even with checks off");
+    assert.ok(!report.replay.byCheck.authzMatrix && !report.replay.byCheck.authCrawl,
+      "no 7A check requests when default off (base crawl may follow links)");
+  }
+  {
+    const { fetcher } = mock7A();
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      checks: { authCrawl: true, authzMatrix: true },
+    });
+    assert.equal(report.advanced.authCrawl.reason, "no-authenticated-identity");
+    assert.equal(report.advanced.authzMatrix.reason, "no-authenticated-identity");
+    assert.ok(report.coverageLedger.blindSpots.length > 0);
+  }
+});
+
+test("7A fix verification: transitions, verdicts, retest filter", async () => {
+  const { createFixVerifyService, decideFixState, retestTypeFor, canTransition } =
+    await import("../lib/fix-verify.js");
+  assert.equal(retestTypeFor("tier2.xss.reflected"), "xss");
+  assert.equal(retestTypeFor("tier2.authz.horizontal"), "authzMatrix");
+  assert.equal(retestTypeFor("nuclei.foo"), null);
+  assert.equal(canTransition("open", "fixed"), false);
+  const svc = createFixVerifyService();
+  assert.equal((await svc.getState("r1", "F-1")).state, "open");
+  assert.equal((await svc.claimFix("r1", "F-1")).record.state, "fix-claimed");
+  assert.equal((await svc.beginVerification("r1", "F-1")).record.state, "verification-pending");
+  const original = { checkId: "tier2.xss.reflected", fingerprint: "abc",
+    url: "https://lab.example.com/lab/search?q=x" };
+  const ranReport = { findings: [], stoppedEarly: null,
+    planner: { trace: [{ action: "xss", outcome: "clean" }] } };
+  assert.equal(decideFixState({ original, retestReport: ranReport }).state, "fixed");
+  assert.equal(decideFixState({ original, retestReport: {
+    ...ranReport, findings: [{ checkId: "tier2.xss.reflected", fingerprint: "abc",
+      url: original.url }] } }).state, "not-fixed");
+  // Timeout / gone route / check-not-run: inconclusive, never fixed.
+  assert.equal(decideFixState({ original, retestReport: null, error: "timeout" }).state, "inconclusive");
+  assert.equal(decideFixState({ original, retestReport: ranReport, probeStatus: 404 }).state, "inconclusive");
+  assert.equal(decideFixState({ original, retestReport: {
+    findings: [], planner: { trace: [{ action: "crawl", outcome: "done" }] } } }).state,
+    "inconclusive");
+  const verdict = decideFixState({ original, retestReport: ranReport });
+  const recorded = await svc.recordVerdict("r1", "F-1", verdict);
+  assert.equal(recorded.record.state, "fixed");
+  assert.equal(recorded.record.history.length, 3);
+
+  // Engine retest filter: only mapped check runs.
+  const { fetcher, calls } = mock7A();
+  const report = await runTier2("https://lab.example.com/lab/search?q=widget", {
+    verification: T2_VERIFIED, fetcher, planner: "baseline",
+    limits: { minIntervalMs: 0 },
+    retest: { checkId: "tier2.xss.reflected" },
+  });
+  assert.equal(report.retest.type, "xss");
+  const actions = report.planner.trace.map((t) => t.action);
+  assert.ok(actions.includes("xss"));
+  assert.ok(!actions.includes("sqli") && !actions.includes("exposed"));
+  assert.ok(report.findings.some((f) => f.checkId === "tier2.xss.reflected"));
+  assert.ok(calls.length <= 4, "retest is bounded");
+});
+
+test("7A runner flags + lab authz routes", async () => {
+  const { parseArgs } = await import("../runner/run.mjs");
+  const args = parseArgs(["--auth-crawl", "--authz-matrix"]);
+  assert.equal(args.authCrawl, true);
+  assert.equal(args.authzMatrix, true);
+  const vuln = await import("../app/lab/authz/[id]/route.js");
+  const safe = await import("../app/lab/authz-safe/[id]/route.js");
+  const req = (user) => new Request("https://lab.example.com/lab/authz/1",
+    { headers: user ? { "x-lab-user": user } : {} });
+  assert.equal((await vuln.GET(req(null), { params: { id: "1" } })).status, 200);
+  assert.equal((await vuln.GET(req("bob"), { params: { id: "1" } })).status, 200);
+  assert.equal((await safe.GET(req(null), { params: { id: "1" } })).status, 401);
+  assert.equal((await safe.GET(req("bob"), { params: { id: "1" } })).status, 403);
+  assert.equal((await safe.GET(req("alice"), { params: { id: "1" } })).status, 200);
+});

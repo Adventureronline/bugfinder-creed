@@ -9,6 +9,6 @@ export function GET(req) {
       { status: 401, headers: LAB_HEADERS });
   return new Response(labPage("Lab account (fixed)",
     `<h1>Fake account page</h1><p>Welcome to the fake lab account. ` +
-    `<a href="/lab/transfer-safe">Transfer</a></p>`),
+    `<a href="/lab/transfer-safe">Transfer</a> <a href="/lab/authz-safe/1">My object</a> <a href="/lab/logout-safe">Log out</a></p>`),
     { headers: LAB_HEADERS });
 }

@@ -94,6 +94,8 @@ export async function POST(req) {
     xxe: body.checks?.xxe === true, // Phase 6A opt-in
     cache: body.checks?.cache === true, // Phase 6B opt-in
     websocket: body.checks?.websocket === true, // Phase 6B opt-in
+    authCrawl: body.checks?.authCrawl === true, // Phase 7A opt-in
+    authzMatrix: body.checks?.authzMatrix === true, // Phase 7A opt-in
   };
   const idorObjects = (Array.isArray(body.idorObjects) ? body.idorObjects : []).slice(0, 10)
     .map((pair) => ({ aUrl: String(pair?.aUrl || "").slice(0, 2048), bUrl: String(pair?.bUrl || "").slice(0, 2048) }));
