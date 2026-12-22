@@ -1,0 +1,1179 @@
+{
+ "generatedAt": "2026-12-22T12:34:32.191Z",
+ "generator": "scripts/run-benchmark.mjs",
+ "fixture": {
+  "kind": "expanded-fixture",
+  "method": "Real Tier 2 engine (baseline planner) against vulnerable/fixed twin fixture apps with identical routes/seeds (mock fetcher, no network), plus Tier 1 pure-function pairs. Ground truth pre-registered in lib/benchmark.js BENCHMARK_GROUND_TRUTH.",
+  "groundTruth": [
+   {
+    "class": "xss-reflected",
+    "checkId": "tier2.xss.reflected",
+    "match": "/bench/search?",
+    "note": "body-context reflection"
+   },
+   {
+    "class": "xss-reflected",
+    "checkId": "tier2.xss.reflected",
+    "match": "/bench/attr?",
+    "note": "attribute-context reflection"
+   },
+   {
+    "class": "xss-stored",
+    "checkId": "tier2.xss.reflected",
+    "match": "/bench/comment?",
+    "note": "stored shape: probe response does not reflect; engine has no stored-XSS re-fetch (Phase 3B) — expected FN, published"
+   },
+   {
+    "class": "sqli",
+    "checkId": "tier2.sqli.differential",
+    "match": "/bench/item?",
+    "note": "error-based"
+   },
+   {
+    "class": "sqli",
+    "checkId": "tier2.sqli.differential",
+    "match": "/bench/bool?",
+    "note": "boolean differential"
+   },
+   {
+    "class": "open-redirect",
+    "checkId": "tier2.open-redirect",
+    "match": "/bench/redirect?",
+    "note": "next param"
+   },
+   {
+    "class": "exposed-file",
+    "checkId": "tier2.exposed-file",
+    "match": "/.env",
+    "note": "dotenv with secret-like keys"
+   },
+   {
+    "class": "exposed-file",
+    "checkId": "tier2.exposed-file",
+    "match": "/.git/HEAD",
+    "note": "git HEAD ref"
+   },
+   {
+    "class": "dirlist",
+    "checkId": "tier2.dirlist",
+    "match": "/bench/files",
+    "note": "Index of listing"
+   },
+   {
+    "class": "verbose-error",
+    "checkId": "tier2.verbose-error",
+    "match": "/bench/error",
+    "note": "stack trace in body"
+   },
+   {
+    "class": "idor",
+    "checkId": "tier2.idor.differential",
+    "match": "/bench/object/1",
+    "note": "A object fetched as B"
+   },
+   {
+    "class": "idor",
+    "checkId": "tier2.idor.differential",
+    "match": "/bench/object/2",
+    "note": "B object fetched as A"
+   },
+   {
+    "class": "graphql",
+    "checkId": "tier2.graphql.introspection",
+    "match": "/bench/graphql",
+    "note": "introspection enabled"
+   },
+   {
+    "class": "cors",
+    "checkId": "tier2.cors.deep",
+    "match": "/bench/api",
+    "note": "credentialed origin reflection"
+   },
+   {
+    "class": "rate-limit",
+    "checkId": "tier2.rate-limit.absent",
+    "match": "/bench/ping",
+    "note": "no 429 in 20 requests"
+   }
+  ],
+  "labelledInstances": 46,
+  "pairs": 23,
+  "tier2": {
+   "byClass": {
+    "xss-reflected": {
+     "tp": 2,
+     "fn": 0,
+     "fp": 0,
+     "tn": 2,
+     "precision": 1,
+     "recall": 1
+    },
+    "xss-stored": {
+     "tp": 0,
+     "fn": 1,
+     "fp": 0,
+     "tn": 1,
+     "precision": null,
+     "recall": 0
+    },
+    "sqli": {
+     "tp": 2,
+     "fn": 0,
+     "fp": 0,
+     "tn": 2,
+     "precision": 1,
+     "recall": 1
+    },
+    "open-redirect": {
+     "tp": 1,
+     "fn": 0,
+     "fp": 0,
+     "tn": 1,
+     "precision": 1,
+     "recall": 1
+    },
+    "exposed-file": {
+     "tp": 2,
+     "fn": 0,
+     "fp": 0,
+     "tn": 2,
+     "precision": 1,
+     "recall": 1
+    },
+    "dirlist": {
+     "tp": 1,
+     "fn": 0,
+     "fp": 0,
+     "tn": 1,
+     "precision": 1,
+     "recall": 1
+    },
+    "verbose-error": {
+     "tp": 1,
+     "fn": 0,
+     "fp": 0,
+     "tn": 1,
+     "precision": 1,
+     "recall": 1
+    },
+    "idor": {
+     "tp": 2,
+     "fn": 0,
+     "fp": 0,
+     "tn": 2,
+     "precision": 1,
+     "recall": 1
+    },
+    "graphql": {
+     "tp": 1,
+     "fn": 0,
+     "fp": 0,
+     "tn": 1,
+     "precision": 1,
+     "recall": 1
+    },
+    "cors": {
+     "tp": 1,
+     "fn": 0,
+     "fp": 0,
+     "tn": 1,
+     "precision": 1,
+     "recall": 1
+    },
+    "rate-limit": {
+     "tp": 1,
+     "fn": 0,
+     "fp": 0,
+     "tn": 1,
+     "precision": 1,
+     "recall": 1
+    }
+   },
+   "totals": {
+    "tp": 14,
+    "fn": 1,
+    "fp": 0,
+    "tn": 15,
+    "precision": 1,
+    "recall": 0.933
+   },
+   "requestsVuln": 77,
+   "requestsFixed": 61
+  },
+  "tier1": {
+   "byClass": {
+    "headers": {
+     "tp": 2,
+     "fn": 0,
+     "fp": 0,
+     "tn": 2,
+     "precision": 1,
+     "recall": 1
+    },
+    "cookies": {
+     "tp": 2,
+     "fn": 0,
+     "fp": 0,
+     "tn": 2,
+     "precision": 1,
+     "recall": 1
+    },
+    "secret": {
+     "tp": 1,
+     "fn": 0,
+     "fp": 0,
+     "tn": 1,
+     "precision": 1,
+     "recall": 1
+    },
+    "jwt": {
+     "tp": 1,
+     "fn": 0,
+     "fp": 0,
+     "tn": 1,
+     "precision": 1,
+     "recall": 1
+    },
+    "takeover": {
+     "tp": 1,
+     "fn": 0,
+     "fp": 0,
+     "tn": 1,
+     "precision": 1,
+     "recall": 1
+    },
+    "sourcemap": {
+     "tp": 1,
+     "fn": 0,
+     "fp": 0,
+     "tn": 1,
+     "precision": 1,
+     "recall": 1
+    }
+   },
+   "totals": {
+    "tp": 8,
+    "fn": 0,
+    "fp": 0,
+    "tn": 8,
+    "precision": 1,
+    "recall": 1
+   }
+  },
+  "totals": {
+   "tp": 22,
+   "fn": 1,
+   "fp": 0,
+   "tn": 23,
+   "precision": 1,
+   "recall": 0.957
+  },
+  "byClass": {
+   "xss-reflected": {
+    "tp": 2,
+    "fn": 0,
+    "fp": 0,
+    "tn": 2,
+    "precision": 1,
+    "recall": 1
+   },
+   "xss-stored": {
+    "tp": 0,
+    "fn": 1,
+    "fp": 0,
+    "tn": 1,
+    "precision": null,
+    "recall": 0
+   },
+   "sqli": {
+    "tp": 2,
+    "fn": 0,
+    "fp": 0,
+    "tn": 2,
+    "precision": 1,
+    "recall": 1
+   },
+   "open-redirect": {
+    "tp": 1,
+    "fn": 0,
+    "fp": 0,
+    "tn": 1,
+    "precision": 1,
+    "recall": 1
+   },
+   "exposed-file": {
+    "tp": 2,
+    "fn": 0,
+    "fp": 0,
+    "tn": 2,
+    "precision": 1,
+    "recall": 1
+   },
+   "dirlist": {
+    "tp": 1,
+    "fn": 0,
+    "fp": 0,
+    "tn": 1,
+    "precision": 1,
+    "recall": 1
+   },
+   "verbose-error": {
+    "tp": 1,
+    "fn": 0,
+    "fp": 0,
+    "tn": 1,
+    "precision": 1,
+    "recall": 1
+   },
+   "idor": {
+    "tp": 2,
+    "fn": 0,
+    "fp": 0,
+    "tn": 2,
+    "precision": 1,
+    "recall": 1
+   },
+   "graphql": {
+    "tp": 1,
+    "fn": 0,
+    "fp": 0,
+    "tn": 1,
+    "precision": 1,
+    "recall": 1
+   },
+   "cors": {
+    "tp": 1,
+    "fn": 0,
+    "fp": 0,
+    "tn": 1,
+    "precision": 1,
+    "recall": 1
+   },
+   "rate-limit": {
+    "tp": 1,
+    "fn": 0,
+    "fp": 0,
+    "tn": 1,
+    "precision": 1,
+    "recall": 1
+   },
+   "headers": {
+    "tp": 2,
+    "fn": 0,
+    "fp": 0,
+    "tn": 2,
+    "precision": 1,
+    "recall": 1
+   },
+   "cookies": {
+    "tp": 2,
+    "fn": 0,
+    "fp": 0,
+    "tn": 2,
+    "precision": 1,
+    "recall": 1
+   },
+   "secret": {
+    "tp": 1,
+    "fn": 0,
+    "fp": 0,
+    "tn": 1,
+    "precision": 1,
+    "recall": 1
+   },
+   "jwt": {
+    "tp": 1,
+    "fn": 0,
+    "fp": 0,
+    "tn": 1,
+    "precision": 1,
+    "recall": 1
+   },
+   "takeover": {
+    "tp": 1,
+    "fn": 0,
+    "fp": 0,
+    "tn": 1,
+    "precision": 1,
+    "recall": 1
+   },
+   "sourcemap": {
+    "tp": 1,
+    "fn": 0,
+    "fp": 0,
+    "tn": 1,
+    "precision": 1,
+    "recall": 1
+   }
+  },
+  "failures": [
+   {
+    "kind": "FN",
+    "class": "xss-stored",
+    "checkId": "tier2.xss.reflected",
+    "match": "/bench/comment?",
+    "note": "stored shape: probe response does not reflect; engine has no stored-XSS re-fetch (Phase 3B) — expected FN, published"
+   }
+  ],
+  "unmatchedFindings": {
+   "vulnerableApp": [],
+   "fixedApp": []
+  },
+  "labelledFindings": [
+   {
+    "checkId": "tier2.exposed-file",
+    "severity": "critical",
+    "confidence": "confirmed",
+    "probability": 0.9962,
+    "label": 1,
+    "source": "fixture-vuln"
+   },
+   {
+    "checkId": "tier2.exposed-file",
+    "severity": "high",
+    "confidence": "confirmed",
+    "probability": 0.9916,
+    "label": 1,
+    "source": "fixture-vuln"
+   },
+   {
+    "checkId": "tier2.open-redirect",
+    "severity": "medium",
+    "confidence": "confirmed",
+    "probability": 0.9308,
+    "label": 1,
+    "source": "fixture-vuln"
+   },
+   {
+    "checkId": "tier2.xss.reflected",
+    "severity": "high",
+    "confidence": "confirmed",
+    "probability": 0.5973,
+    "label": 1,
+    "source": "fixture-vuln"
+   },
+   {
+    "checkId": "tier2.xss.reflected",
+    "severity": "high",
+    "confidence": "confirmed",
+    "probability": 0.597,
+    "label": 1,
+    "source": "fixture-vuln"
+   },
+   {
+    "checkId": "tier2.graphql.introspection",
+    "severity": "low",
+    "confidence": "confirmed",
+    "probability": 0.3788,
+    "label": 1,
+    "source": "fixture-vuln"
+   },
+   {
+    "checkId": "tier2.cors.deep",
+    "severity": "high",
+    "confidence": "confirmed",
+    "probability": 0.3613,
+    "label": 1,
+    "source": "fixture-vuln"
+   },
+   {
+    "checkId": "tier2.sqli.differential",
+    "severity": "high",
+    "confidence": "probable",
+    "probability": 0.9579,
+    "label": 1,
+    "source": "fixture-vuln"
+   },
+   {
+    "checkId": "tier2.sqli.differential",
+    "severity": "high",
+    "confidence": "probable",
+    "probability": 0.9472,
+    "label": 1,
+    "source": "fixture-vuln"
+   },
+   {
+    "checkId": "tier2.dirlist",
+    "severity": "medium",
+    "confidence": "probable",
+    "probability": 0.73,
+    "label": 1,
+    "source": "fixture-vuln"
+   },
+   {
+    "checkId": "tier2.verbose-error",
+    "severity": "low",
+    "confidence": "probable",
+    "probability": 0.5757,
+    "label": 1,
+    "source": "fixture-vuln"
+   },
+   {
+    "checkId": "tier2.rate-limit.absent",
+    "severity": "low",
+    "confidence": "probable",
+    "probability": 0.3815,
+    "label": 1,
+    "source": "fixture-vuln"
+   },
+   {
+    "checkId": "tier2.idor.differential",
+    "severity": "high",
+    "confidence": "probable",
+    "probability": 0.2212,
+    "label": 1,
+    "source": "fixture-vuln"
+   },
+   {
+    "checkId": "tier2.idor.differential",
+    "severity": "high",
+    "confidence": "probable",
+    "probability": 0.2212,
+    "label": 1,
+    "source": "fixture-vuln"
+   }
+  ],
+  "limits": "Fixture twins are labelled by construction and share route shapes with the checks; this measures detection behaviour per class, not field precision. Stored-XSS is an expected FN (no re-fetch in engine yet)."
+ },
+ "juice": {
+  "kind": "juice-shop-local",
+  "origin": "http://127.0.0.1:3001",
+  "method": "Real Tier 2 engine against operator-started local OWASP Juice Shop; harness scope decider allows only that origin. Seeds pre-registered from public challenge knowledge.",
+  "groundTruth": [
+   {
+    "class": "dirlist",
+    "checkId": "tier2.dirlist",
+    "match": "/ftp",
+    "note": "Juice Shop /ftp directory listing (Confidential Document challenge family)",
+    "detected": true,
+    "verdict": "TP"
+   },
+   {
+    "class": "open-redirect",
+    "checkId": "tier2.open-redirect",
+    "match": "/redirect?",
+    "note": "/redirect?to= allowlist-bypass family; arbitrary canary host gets HTTP 406 (allowlist works), bypass needs a crafted allowlisted-host URL our generic canary does not attempt — FN published",
+    "detected": false,
+    "verdict": "FN"
+   },
+   {
+    "class": "sqli",
+    "checkId": "tier2.sqli.differential",
+    "match": "/rest/products/search",
+    "note": "product search SQLi (GET q param)",
+    "detected": true,
+    "verdict": "TP"
+   },
+   {
+    "class": "xss-reflected",
+    "checkId": "tier2.xss.reflected",
+    "match": "/rest/products/search",
+    "note": "DOM XSS in Angular UI (#/search?q=); server response does not reflect canary unescaped in HTML (quote breaks SQL first) — FN for server-side canary, needs DOM analysis (Phase 3B)",
+    "detected": false,
+    "verdict": "FN"
+   },
+   {
+    "class": "exposed-file",
+    "checkId": "tier2.exposed-file",
+    "match": "/.env",
+    "note": "expected clean: Juice Shop does not expose .env (negative control)",
+    "expect": "clean",
+    "detected": false,
+    "verdict": "TN"
+   },
+   {
+    "class": "idor",
+    "checkId": "tier2.idor.differential",
+    "match": "/rest/basket",
+    "note": "basket IDOR needs registered accounts + POST login; not tested by GET-only engine",
+    "expect": "not-tested",
+    "detected": false,
+    "verdict": "not-tested"
+   }
+  ],
+  "counts": {
+   "tp": 2,
+   "fn": 2,
+   "fp": 0,
+   "tn": 1,
+   "notTested": 1
+  },
+  "findings": [
+   {
+    "checkId": "tier2.sqli.differential",
+    "title": "Possible SQL injection in parameter \"q\"",
+    "severity": "high",
+    "confidence": "probable",
+    "url": "/rest/products/search?q=apple",
+    "probability": 0.8944
+   },
+   {
+    "checkId": "tier2.dirlist",
+    "title": "Directory listing exposed",
+    "severity": "medium",
+    "confidence": "probable",
+    "url": "/ftp/",
+    "probability": 0.8562
+   }
+  ],
+  "requestsUsed": 23,
+  "coverage": [
+   "Crawl: 4 page(s) on exact host 127.0.0.1 (depth <=2, cap 10); 2 unique parameter instance(s), 0 GET form(s), 0 POST form(s) recorded but never submitted.",
+   "Seeds: 4 supplied (juice-benchmark 4), 4 queued as crawl seeds, 0 dropped (off-host, scope-denied or invalid — never fetched). Seed URLs were stripped of credential query parameters; HAR header values and POST bodies never reach the engine.",
+   "Reflected-XSS canary: tested 1 parameter instance(s) (cap 20); 1 clean.",
+   "SQLi differential: tested 1 parameter instance(s) (cap 10, redirect-named params excluded); 0 clean. No extraction, no time-based probes.",
+   "Open redirect: tested 1 redirect-named parameter(s); 1 clean.",
+   "Exposed files: probed 11 of 11 curated path(s) against a random-path soft-404 baseline; 11 clean. File contents are never stored or returned.",
+   "CORS deep probe: 3 attacker Origin variant(s) (evil/null/suffix-trick/http-downgrade, cap 4); no credentials sent.",
+   "Planner: deterministic baseline (fixed order crawl → xss → sqli → redirect → exposed → idor → graphql → corsDeep → rateLimit → misc). Decision trace below.",
+   "Limits: GET only except the opt-in fixed read-only GraphQL introspection POST; no JavaScript execution, no POST forms, no Nuclei templates in the hosted engine (curated Nuclei ships in the self-hosted runner, slice 8); test-account auth headers (if supplied) are memory-only and never stored. Clean means no findings from these checks, never \"secure\".",
+   "ML triage (triage-lr-0.1.0, active): findings carry a true-positive probability and are reordered within each confidence class only. The model never creates, deletes or severity-changes findings. Metrics and dataset limits: /models."
+  ],
+  "limits": "Single local instance, GET-only safe probes, SPA crawl limits discovery; authenticated/POST challenges not tested. n is tiny — behaviour evidence, not field precision.",
+  "version": "OWASP Juice Shop v20.5.0 (official GitHub release, node24 linux x64, operator-started locally)"
+ },
+ "fpHunt": {
+  "generatedAt": "2026-12-22T12:34:10.241264+00:00",
+  "method": "Tier 1 passive scans of 20 popular sites via own live API (POST /api/scan), 2026-12-22. Every finding hand-adjudicated strict: hygiene/info = TP only if claim true as observed; version-CVE candidates counted separately; response-variant cases marked FP/unclear with evidence.",
+  "totals": {
+   "TP": 159,
+   "FP": 16,
+   "unclear": 1,
+   "candidate": 7
+  },
+  "totalFindings": 183,
+  "byCheckId": {
+   "cookie.httponly.missing": {
+    "TP": 2
+   },
+   "cookie.samesite.missing": {
+    "TP": 25
+   },
+   "cookie.secure.missing": {
+    "TP": 13
+   },
+   "cors.reflected": {
+    "TP": 1
+   },
+   "disclosure.securitytxt.missing": {
+    "TP": 8
+   },
+   "dns.caa.missing": {
+    "TP": 6
+   },
+   "dns.dkim.not-found": {
+    "TP": 7
+   },
+   "dns.dkim.weak-key": {
+    "TP": 18
+   },
+   "dns.dmarc.missing": {
+    "TP": 1
+   },
+   "dns.spf.missing": {
+    "FP": 10
+   },
+   "hdr.csp.missing": {
+    "TP": 9
+   },
+   "hdr.csp.unsafe-eval": {
+    "TP": 7
+   },
+   "hdr.csp.unsafe-inline": {
+    "unclear": 1,
+    "TP": 2
+   },
+   "hdr.csp.unsafe-inline-ignored": {
+    "TP": 3
+   },
+   "hdr.frame.missing": {
+    "TP": 7
+   },
+   "hdr.hsts.missing": {
+    "TP": 4,
+    "FP": 1
+   },
+   "hdr.permissions.missing": {
+    "TP": 17
+   },
+   "hdr.poweredby": {
+    "TP": 1
+   },
+   "hdr.referrer.missing": {
+    "TP": 13
+   },
+   "hdr.server.version": {
+    "FP": 1,
+    "TP": 2
+   },
+   "hdr.xcto.missing": {
+    "TP": 8
+   },
+   "js.debug-leftovers": {
+    "TP": 4
+   },
+   "lib.vulnerable-version": {
+    "candidate": 7
+   },
+   "mixed-content": {
+    "FP": 4
+   },
+   "secret.google-client-key": {
+    "TP": 1
+   }
+  },
+  "bugsFixed": [
+   "dns.spf.missing: TXT cap 20 hid SPF on verification-heavy domains (10/10 FP) — search full TXT list before display cap",
+   "mixed-content: <a href> navigation links counted as assets (4/4 FP) — subresource tags only",
+   "hdr.server.version: hostname with digits counted as version (1 FP) — version-shaped token required"
+  ],
+  "sites": [
+   {
+    "site": "https://www.google.com/",
+    "reportId": "b9c390e001f0325d90614e0b",
+    "findings": 8,
+    "adjudication": {
+     "TP": 8
+    }
+   },
+   {
+    "site": "https://github.com/",
+    "reportId": "6c4b7a79b9ee57636a2aa94e",
+    "findings": 4,
+    "adjudication": {
+     "FP": 1,
+     "TP": 3
+    }
+   },
+   {
+    "site": "https://en.wikipedia.org/",
+    "reportId": "809d29cb030c49c0937dae16",
+    "findings": 11,
+    "adjudication": {
+     "unclear": 1,
+     "TP": 9,
+     "FP": 1
+    }
+   },
+   {
+    "site": "https://www.youtube.com/",
+    "reportId": "5116fde5ddf88d118a19b095",
+    "findings": 6,
+    "adjudication": {
+     "TP": 6
+    }
+   },
+   {
+    "site": "https://www.amazon.in/",
+    "reportId": "bb0d394cb0e313590825da4a",
+    "findings": 7,
+    "adjudication": {
+     "TP": 7
+    }
+   },
+   {
+    "site": "https://www.flipkart.com/",
+    "reportId": "32935b6d89e6818526b6851f",
+    "findings": 19,
+    "adjudication": {
+     "TP": 18,
+     "FP": 1
+    }
+   },
+   {
+    "site": "https://www.irctc.co.in/",
+    "reportId": "0eb37b5b0e0f36911197807e",
+    "findings": 10,
+    "adjudication": {
+     "FP": 1,
+     "TP": 9
+    }
+   },
+   {
+    "site": "https://vignan.ac.in/",
+    "reportId": "99f4d9b4c03008fcacdd609d",
+    "findings": 24,
+    "adjudication": {
+     "TP": 16,
+     "FP": 1,
+     "candidate": 7
+    }
+   },
+   {
+    "site": "https://stackoverflow.com/",
+    "reportId": "1e0b34c8644cc4d96bff0014",
+    "findings": 7,
+    "adjudication": {
+     "FP": 2,
+     "TP": 5
+    }
+   },
+   {
+    "site": "https://www.reddit.com/",
+    "reportId": "487d3c478e4d4313a3ee8d3a",
+    "findings": 7,
+    "adjudication": {
+     "TP": 6,
+     "FP": 1
+    }
+   },
+   {
+    "site": "https://www.bbc.com/",
+    "reportId": "058d6607c906fe2cbc4e1c6c",
+    "findings": 4,
+    "adjudication": {
+     "FP": 1,
+     "TP": 3
+    }
+   },
+   {
+    "site": "https://www.nytimes.com/",
+    "reportId": "8e12ac0cff0c27ee75a856bd",
+    "findings": 12,
+    "adjudication": {
+     "TP": 11,
+     "FP": 1
+    }
+   },
+   {
+    "site": "https://www.microsoft.com/",
+    "reportId": "86d3047f935891382985511e",
+    "findings": 8,
+    "adjudication": {
+     "FP": 1,
+     "TP": 7
+    }
+   },
+   {
+    "site": "https://www.apple.com/",
+    "reportId": "443ff0bfee7368d8d3cd4ab2",
+    "findings": 8,
+    "adjudication": {
+     "TP": 8
+    }
+   },
+   {
+    "site": "https://www.netflix.com/",
+    "reportId": "bd291409957d176f8ebca14c",
+    "findings": 11,
+    "adjudication": {
+     "TP": 9,
+     "FP": 2
+    }
+   },
+   {
+    "site": "https://open.spotify.com/",
+    "reportId": "8ba7f40dff9b5d5d5229bd83",
+    "findings": 11,
+    "adjudication": {
+     "TP": 11
+    }
+   },
+   {
+    "site": "https://x.com/",
+    "reportId": "1ca54a65cc303d2c9fdca826",
+    "findings": 5,
+    "adjudication": {
+     "TP": 4,
+     "FP": 1
+    }
+   },
+   {
+    "site": "https://www.linkedin.com/",
+    "reportId": "85b6d5313f063432ad098b38",
+    "findings": 6,
+    "adjudication": {
+     "TP": 5,
+     "FP": 1
+    }
+   },
+   {
+    "site": "https://www.india.gov.in/",
+    "reportId": "4b5c713f6c66db8eb9ea73c2",
+    "findings": 9,
+    "adjudication": {
+     "TP": 9
+    }
+   },
+   {
+    "site": "https://www.onlinesbi.sbi/",
+    "reportId": "d1804e7ae6c3aa06a187eb3b",
+    "findings": 6,
+    "adjudication": {
+     "FP": 1,
+     "TP": 5
+    }
+   }
+  ],
+  "limits": "Single scan per site, point-in-time, bot-wall/response variants possible; adjudicator is the project author-agent, not independent."
+ },
+ "calibration": {
+  "allFindings": {
+   "version": "calibration-0.1.0",
+   "n": 191,
+   "positives": 175,
+   "negatives": 16,
+   "split": {
+    "train": 128,
+    "heldOut": 63,
+    "method": "deterministic every-3rd held out"
+   },
+   "platt": {
+    "a": 0.2111,
+    "b": 1.6107,
+    "fitted": true,
+    "ships": false
+   },
+   "before": {
+    "brier": 0.1257,
+    "ece": 0.0769,
+    "bins": [
+     {
+      "range": [
+       0,
+       0.2
+      ],
+      "n": 5,
+      "positives": 5,
+      "meanPredicted": 0.0252,
+      "observedRate": 1
+     },
+     {
+      "range": [
+       0.2,
+       0.4
+      ],
+      "n": 6,
+      "positives": 6,
+      "meanPredicted": 0.2996,
+      "observedRate": 1
+     },
+     {
+      "range": [
+       0.4,
+       0.6
+      ],
+      "n": 6,
+      "positives": 6,
+      "meanPredicted": 0.5287,
+      "observedRate": 1
+     },
+     {
+      "range": [
+       0.6,
+       0.8
+      ],
+      "n": 11,
+      "positives": 10,
+      "meanPredicted": 0.7265,
+      "observedRate": 0.9091
+     },
+     {
+      "range": [
+       0.8,
+       1
+      ],
+      "n": 163,
+      "positives": 148,
+      "meanPredicted": 0.9032,
+      "observedRate": 0.908
+     }
+    ],
+    "heldOutBrier": 0.1079
+   },
+   "after": {
+    "brier": 0.0812,
+    "ece": 0.0377,
+    "bins": [
+     {
+      "range": [
+       0,
+       0.2
+      ],
+      "n": 0,
+      "positives": 0,
+      "meanPredicted": null,
+      "observedRate": null
+     },
+     {
+      "range": [
+       0.2,
+       0.4
+      ],
+      "n": 0,
+      "positives": 0,
+      "meanPredicted": null,
+      "observedRate": null
+     },
+     {
+      "range": [
+       0.4,
+       0.6
+      ],
+      "n": 0,
+      "positives": 0,
+      "meanPredicted": null,
+      "observedRate": null
+     },
+     {
+      "range": [
+       0.6,
+       0.8
+      ],
+      "n": 8,
+      "positives": 8,
+      "meanPredicted": 0.7184,
+      "observedRate": 1
+     },
+     {
+      "range": [
+       0.8,
+       1
+      ],
+      "n": 183,
+      "positives": 167,
+      "meanPredicted": 0.8856,
+      "observedRate": 0.9126
+     }
+    ],
+    "heldOutBrier": 0.0763
+   },
+   "decision": "Recalibration does NOT ship (identity kept): only 175 positives / 16 negatives labelled (need >=20 each); Platt fit (a=0.2111, b=1.6107) would compress probabilities toward the base rate on too few negatives, held-out Brier 0.1079 -> 0.0763 notwithstanding. Raw probabilities remain as-is; bins above are the honest calibration picture at this n.",
+   "limits": "Labelled findings come from the fixture benchmark + FP-hunt adjudication, not a field sample of scanner output; bins with small n are noisy and shown with counts."
+  },
+  "actionableProbableConfirmed": {
+   "version": "calibration-0.1.0",
+   "n": 38,
+   "positives": 34,
+   "negatives": 4,
+   "split": {
+    "train": 26,
+    "heldOut": 12,
+    "method": "deterministic every-3rd held out"
+   },
+   "platt": {
+    "a": 0.0536,
+    "b": 1.6185,
+    "fitted": true,
+    "ships": false
+   },
+   "before": {
+    "brier": 0.1696,
+    "ece": 0.1849,
+    "bins": [
+     {
+      "range": [
+       0,
+       0.2
+      ],
+      "n": 0,
+      "positives": 0,
+      "meanPredicted": null,
+      "observedRate": null
+     },
+     {
+      "range": [
+       0.2,
+       0.4
+      ],
+      "n": 5,
+      "positives": 5,
+      "meanPredicted": 0.3128,
+      "observedRate": 1
+     },
+     {
+      "range": [
+       0.4,
+       0.6
+      ],
+      "n": 3,
+      "positives": 3,
+      "meanPredicted": 0.59,
+      "observedRate": 1
+     },
+     {
+      "range": [
+       0.6,
+       0.8
+      ],
+      "n": 1,
+      "positives": 1,
+      "meanPredicted": 0.73,
+      "observedRate": 1
+     },
+     {
+      "range": [
+       0.8,
+       1
+      ],
+      "n": 29,
+      "positives": 25,
+      "meanPredicted": 0.9342,
+      "observedRate": 0.8621
+     }
+    ],
+    "heldOutBrier": 0.0871
+   },
+   "after": {
+    "brier": 0.0968,
+    "ece": 0.0453,
+    "bins": [
+     {
+      "range": [
+       0,
+       0.2
+      ],
+      "n": 0,
+      "positives": 0,
+      "meanPredicted": null,
+      "observedRate": null
+     },
+     {
+      "range": [
+       0.2,
+       0.4
+      ],
+      "n": 0,
+      "positives": 0,
+      "meanPredicted": null,
+      "observedRate": null
+     },
+     {
+      "range": [
+       0.4,
+       0.6
+      ],
+      "n": 0,
+      "positives": 0,
+      "meanPredicted": null,
+      "observedRate": null
+     },
+     {
+      "range": [
+       0.6,
+       0.8
+      ],
+      "n": 0,
+      "positives": 0,
+      "meanPredicted": null,
+      "observedRate": null
+     },
+     {
+      "range": [
+       0.8,
+       1
+      ],
+      "n": 38,
+      "positives": 34,
+      "meanPredicted": 0.8494,
+      "observedRate": 0.8947
+     }
+    ],
+    "heldOutBrier": 0.0798
+   },
+   "decision": "Recalibration does NOT ship (identity kept): only 34 positives / 4 negatives labelled (need >=20 each); Platt fit (a=0.0536, b=1.6185) would compress probabilities toward the base rate on too few negatives, held-out Brier 0.0871 -> 0.0798 notwithstanding. Raw probabilities remain as-is; bins above are the honest calibration picture at this n.",
+   "limits": "Labelled findings come from the fixture benchmark + FP-hunt adjudication, not a field sample of scanner output; bins with small n are noisy and shown with counts."
+  },
+  "note": "All-findings set is dominated by informational hygiene TPs (high base rate); the probable+confirmed subset is the actionable calibration picture. Neither ships a recalibration layer at current negative counts — see decision fields."
+ }
+}

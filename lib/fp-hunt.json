@@ -1,0 +1,3356 @@
+{
+ "generatedAt": "2026-12-22T12:34:10.241264+00:00",
+ "method": "Tier 1 passive scans of 20 popular sites via own live API (POST /api/scan), 2026-12-22. Every finding hand-adjudicated strict: hygiene/info = TP only if claim true as observed; version-CVE candidates counted separately; response-variant cases marked FP/unclear with evidence.",
+ "sites": [
+  {
+   "site": "https://www.google.com/",
+   "reportId": "b9c390e001f0325d90614e0b",
+   "findings": 8,
+   "adjudication": {
+    "TP": 8
+   },
+   "rows": [
+    {
+     "checkId": "cookie.secure.missing",
+     "title": "Cookie \"NID\" missing Secure flag",
+     "severity": "low",
+     "confidence": "probable",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"NID\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.xcto.missing",
+     "title": "X-Content-Type-Options: nosniff missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.csp.missing",
+     "title": "Content-Security-Policy header missing",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.hsts.missing",
+     "title": "Strict-Transport-Security header missing",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.referrer.missing",
+     "title": "Referrer-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.permissions.missing",
+     "title": "Permissions-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.not-found",
+     "title": "No DKIM selector found among common names",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  },
+  {
+   "site": "https://github.com/",
+   "reportId": "6c4b7a79b9ee57636a2aa94e",
+   "findings": 4,
+   "adjudication": {
+    "FP": 1,
+    "TP": 3
+   },
+   "rows": [
+    {
+     "checkId": "dns.spf.missing",
+     "title": "No SPF record",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "FP",
+     "reason": "SPF record exists; TXT inventory capped at 20 before SPF search (fixed Phase 3A, regression test)"
+    },
+    {
+     "checkId": "hdr.permissions.missing",
+     "title": "Permissions-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.weak-key",
+     "title": "DKIM selector \"k1\" uses a 1024-bit RSA key",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.weak-key",
+     "title": "DKIM selector \"selector1\" uses a 1024-bit RSA key",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  },
+  {
+   "site": "https://en.wikipedia.org/",
+   "reportId": "809d29cb030c49c0937dae16",
+   "findings": 11,
+   "adjudication": {
+    "unclear": 1,
+    "TP": 9,
+    "FP": 1
+   },
+   "rows": [
+    {
+     "checkId": "hdr.csp.unsafe-inline",
+     "title": "CSP allows 'unsafe-inline' scripts",
+     "severity": "medium",
+     "confidence": "probable",
+     "verdict": "unclear",
+     "reason": "CSP header seen by scanner egress not reproduced from adjudicator egress; response-variant, neither confirmed nor refuted"
+    },
+    {
+     "checkId": "dns.dkim.not-found",
+     "title": "No DKIM selector found among common names",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"GeoIP\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"WMF-DP\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"WMF-Last-Access\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"WMF-Last-Access-Global\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.referrer.missing",
+     "title": "Referrer-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.permissions.missing",
+     "title": "Permissions-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.server.version",
+     "title": "Server header discloses version",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "FP",
+     "reason": "Server value is a hostname with digits, not a version (fixed Phase 3A: version-shaped token required)"
+    },
+    {
+     "checkId": "hdr.frame.missing",
+     "title": "No clickjacking protection (X-Frame-Options / CSP frame-ancestors)",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.csp.unsafe-eval",
+     "title": "CSP allows 'unsafe-eval'",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  },
+  {
+   "site": "https://www.youtube.com/",
+   "reportId": "5116fde5ddf88d118a19b095",
+   "findings": 6,
+   "adjudication": {
+    "TP": 6
+   },
+   "rows": [
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"GPS\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.referrer.missing",
+     "title": "Referrer-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.csp.unsafe-eval",
+     "title": "CSP allows 'unsafe-eval'",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.not-found",
+     "title": "No DKIM selector found among common names",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "secret.google-client-key",
+     "title": "Public client API key pattern (Google) \u2014 verify API restrictions",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.csp.unsafe-inline-ignored",
+     "title": "CSP 'unsafe-inline' present but ignored (nonce/hash script-src)",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  },
+  {
+   "site": "https://www.amazon.in/",
+   "reportId": "bb0d394cb0e313590825da4a",
+   "findings": 7,
+   "adjudication": {
+    "TP": 7
+   },
+   "rows": [
+    {
+     "checkId": "hdr.xcto.missing",
+     "title": "X-Content-Type-Options: nosniff missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.caa.missing",
+     "title": "No CAA record",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.csp.missing",
+     "title": "Content-Security-Policy header missing",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.referrer.missing",
+     "title": "Referrer-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.permissions.missing",
+     "title": "Permissions-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.frame.missing",
+     "title": "No clickjacking protection (X-Frame-Options / CSP frame-ancestors)",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.not-found",
+     "title": "No DKIM selector found among common names",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  },
+  {
+   "site": "https://www.flipkart.com/",
+   "reportId": "32935b6d89e6818526b6851f",
+   "findings": 19,
+   "adjudication": {
+    "TP": 18,
+    "FP": 1
+   },
+   "rows": [
+    {
+     "checkId": "cookie.secure.missing",
+     "title": "Cookie \"SN\" missing Secure flag",
+     "severity": "low",
+     "confidence": "probable",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.secure.missing",
+     "title": "Cookie \"at\" missing Secure flag",
+     "severity": "low",
+     "confidence": "probable",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.secure.missing",
+     "title": "Cookie \"ud\" missing Secure flag",
+     "severity": "low",
+     "confidence": "probable",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.secure.missing",
+     "title": "Cookie \"K-ACTION\" missing Secure flag",
+     "severity": "low",
+     "confidence": "probable",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"SN\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"at\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"ud\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"bm_s\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"bm_so\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"K-ACTION\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.spf.missing",
+     "title": "No SPF record",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "FP",
+     "reason": "SPF record exists; TXT inventory capped at 20 before SPF search (fixed Phase 3A, regression test)"
+    },
+    {
+     "checkId": "hdr.xcto.missing",
+     "title": "X-Content-Type-Options: nosniff missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.hsts.missing",
+     "title": "Strict-Transport-Security header missing",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.referrer.missing",
+     "title": "Referrer-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.permissions.missing",
+     "title": "Permissions-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.frame.missing",
+     "title": "No clickjacking protection (X-Frame-Options / CSP frame-ancestors)",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "disclosure.securitytxt.missing",
+     "title": "No security.txt disclosure contact",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.csp.unsafe-eval",
+     "title": "CSP allows 'unsafe-eval'",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.csp.unsafe-inline-ignored",
+     "title": "CSP 'unsafe-inline' present but ignored (nonce/hash script-src)",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  },
+  {
+   "site": "https://www.irctc.co.in/",
+   "reportId": "0eb37b5b0e0f36911197807e",
+   "findings": 10,
+   "adjudication": {
+    "FP": 1,
+    "TP": 9
+   },
+   "rows": [
+    {
+     "checkId": "dns.spf.missing",
+     "title": "No SPF record",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "FP",
+     "reason": "SPF record exists; TXT inventory capped at 20 before SPF search (fixed Phase 3A, regression test)"
+    },
+    {
+     "checkId": "hdr.xcto.missing",
+     "title": "X-Content-Type-Options: nosniff missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.caa.missing",
+     "title": "No CAA record",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.csp.missing",
+     "title": "Content-Security-Policy header missing",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.hsts.missing",
+     "title": "Strict-Transport-Security header missing",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.referrer.missing",
+     "title": "Referrer-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.permissions.missing",
+     "title": "Permissions-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.frame.missing",
+     "title": "No clickjacking protection (X-Frame-Options / CSP frame-ancestors)",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "disclosure.securitytxt.missing",
+     "title": "No security.txt disclosure contact",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.weak-key",
+     "title": "DKIM selector \"default\" uses a 1024-bit RSA key",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  },
+  {
+   "site": "https://vignan.ac.in/",
+   "reportId": "99f4d9b4c03008fcacdd609d",
+   "findings": 24,
+   "adjudication": {
+    "TP": 16,
+    "FP": 1,
+    "candidate": 7
+   },
+   "rows": [
+    {
+     "checkId": "cookie.secure.missing",
+     "title": "Cookie \"PHPSESSID\" missing Secure flag",
+     "severity": "medium",
+     "confidence": "probable",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.httponly.missing",
+     "title": "Session-like cookie \"PHPSESSID\" missing HttpOnly",
+     "severity": "medium",
+     "confidence": "probable",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "mixed-content",
+     "title": "Mixed content: HTTP assets on HTTPS page",
+     "severity": "low",
+     "confidence": "probable",
+     "verdict": "FP",
+     "reason": "evidence is an <a href> navigation link, not a subresource (fixed Phase 3A: subresource tags only)"
+    },
+    {
+     "checkId": "lib.vulnerable-version",
+     "title": "bootstrap 3.3.7 matches known vulnerability GHSA-3mgp-fx93-9xv5",
+     "severity": "medium",
+     "confidence": "candidate",
+     "verdict": "candidate",
+     "reason": "version-string match to known GHSA; exploitability not proven, counted separately"
+    },
+    {
+     "checkId": "lib.vulnerable-version",
+     "title": "bootstrap 3.3.7 matches known vulnerability GHSA-3wqf-4x89-9g79",
+     "severity": "medium",
+     "confidence": "candidate",
+     "verdict": "candidate",
+     "reason": "version-string match to known GHSA; exploitability not proven, counted separately"
+    },
+    {
+     "checkId": "lib.vulnerable-version",
+     "title": "bootstrap 3.3.7 matches known vulnerability GHSA-4p24-vmcr-4gqj",
+     "severity": "medium",
+     "confidence": "candidate",
+     "verdict": "candidate",
+     "reason": "version-string match to known GHSA; exploitability not proven, counted separately"
+    },
+    {
+     "checkId": "lib.vulnerable-version",
+     "title": "bootstrap 3.3.7 matches known vulnerability GHSA-7mvr-5x2g-wfc8",
+     "severity": "medium",
+     "confidence": "candidate",
+     "verdict": "candidate",
+     "reason": "version-string match to known GHSA; exploitability not proven, counted separately"
+    },
+    {
+     "checkId": "lib.vulnerable-version",
+     "title": "bootstrap 3.3.7 matches known vulnerability GHSA-9v3m-8fp8-mj99",
+     "severity": "medium",
+     "confidence": "candidate",
+     "verdict": "candidate",
+     "reason": "version-string match to known GHSA; exploitability not proven, counted separately"
+    },
+    {
+     "checkId": "lib.vulnerable-version",
+     "title": "bootstrap 3.3.7 matches known vulnerability GHSA-ph58-4vrj-w6hr",
+     "severity": "medium",
+     "confidence": "candidate",
+     "verdict": "candidate",
+     "reason": "version-string match to known GHSA; exploitability not proven, counted separately"
+    },
+    {
+     "checkId": "lib.vulnerable-version",
+     "title": "bootstrap 3.3.7 matches known vulnerability GHSA-vxmc-5x29-h64v",
+     "severity": "medium",
+     "confidence": "candidate",
+     "verdict": "candidate",
+     "reason": "version-string match to known GHSA; exploitability not proven, counted separately"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"PHPSESSID\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.poweredby",
+     "title": "X-Powered-By header discloses stack",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.server.version",
+     "title": "Server header discloses version",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.xcto.missing",
+     "title": "X-Content-Type-Options: nosniff missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.csp.missing",
+     "title": "Content-Security-Policy header missing",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.caa.missing",
+     "title": "No CAA record",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.referrer.missing",
+     "title": "Referrer-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dmarc.missing",
+     "title": "No DMARC record",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.permissions.missing",
+     "title": "Permissions-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.frame.missing",
+     "title": "No clickjacking protection (X-Frame-Options / CSP frame-ancestors)",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "disclosure.securitytxt.missing",
+     "title": "No security.txt disclosure contact",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.not-found",
+     "title": "No DKIM selector found among common names",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "js.debug-leftovers",
+     "title": "Debug leftovers in production JavaScript bundle",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "js.debug-leftovers",
+     "title": "Debug leftovers in production JavaScript bundle",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  },
+  {
+   "site": "https://stackoverflow.com/",
+   "reportId": "1e0b34c8644cc4d96bff0014",
+   "findings": 7,
+   "adjudication": {
+    "FP": 2,
+    "TP": 5
+   },
+   "rows": [
+    {
+     "checkId": "dns.spf.missing",
+     "title": "No SPF record",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "FP",
+     "reason": "SPF record exists; TXT inventory capped at 20 before SPF search (fixed Phase 3A, regression test)"
+    },
+    {
+     "checkId": "dns.dkim.weak-key",
+     "title": "DKIM selector \"k1\" uses a 1024-bit RSA key",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.weak-key",
+     "title": "DKIM selector \"s2\" uses a 1024-bit RSA key",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.weak-key",
+     "title": "DKIM selector \"google\" uses a 1024-bit RSA key",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.hsts.missing",
+     "title": "Strict-Transport-Security header missing",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "FP",
+     "reason": "response-variant: scan received Cloudflare challenge page without HSTS; origin response carries HSTS max-age=31536000 (verified by direct fetch)"
+    },
+    {
+     "checkId": "disclosure.securitytxt.missing",
+     "title": "No security.txt disclosure contact",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.csp.unsafe-eval",
+     "title": "CSP allows 'unsafe-eval'",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  },
+  {
+   "site": "https://www.reddit.com/",
+   "reportId": "487d3c478e4d4313a3ee8d3a",
+   "findings": 7,
+   "adjudication": {
+    "TP": 6,
+    "FP": 1
+   },
+   "rows": [
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"edgebucket\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.spf.missing",
+     "title": "No SPF record",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "FP",
+     "reason": "SPF record exists; TXT inventory capped at 20 before SPF search (fixed Phase 3A, regression test)"
+    },
+    {
+     "checkId": "hdr.csp.missing",
+     "title": "Content-Security-Policy header missing",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.referrer.missing",
+     "title": "Referrer-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.permissions.missing",
+     "title": "Permissions-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "disclosure.securitytxt.missing",
+     "title": "No security.txt disclosure contact",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.weak-key",
+     "title": "DKIM selector \"k1\" uses a 1024-bit RSA key",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  },
+  {
+   "site": "https://www.bbc.com/",
+   "reportId": "058d6607c906fe2cbc4e1c6c",
+   "findings": 4,
+   "adjudication": {
+    "FP": 1,
+    "TP": 3
+   },
+   "rows": [
+    {
+     "checkId": "mixed-content",
+     "title": "Mixed content: HTTP assets on HTTPS page",
+     "severity": "low",
+     "confidence": "probable",
+     "verdict": "FP",
+     "reason": "evidence is an <a href> navigation link, not a subresource (fixed Phase 3A: subresource tags only)"
+    },
+    {
+     "checkId": "hdr.csp.missing",
+     "title": "Content-Security-Policy header missing",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.permissions.missing",
+     "title": "Permissions-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.weak-key",
+     "title": "DKIM selector \"k1\" uses a 1024-bit RSA key",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  },
+  {
+   "site": "https://www.nytimes.com/",
+   "reportId": "8e12ac0cff0c27ee75a856bd",
+   "findings": 12,
+   "adjudication": {
+    "TP": 11,
+    "FP": 1
+   },
+   "rows": [
+    {
+     "checkId": "hdr.csp.unsafe-inline",
+     "title": "CSP allows 'unsafe-inline' scripts",
+     "severity": "medium",
+     "confidence": "probable",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.secure.missing",
+     "title": "Cookie \"nyt-geo\" missing Secure flag",
+     "severity": "low",
+     "confidence": "probable",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.secure.missing",
+     "title": "Cookie \"nyt-gdpr\" missing Secure flag",
+     "severity": "low",
+     "confidence": "probable",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.secure.missing",
+     "title": "Cookie \"nyt-s-present\" missing Secure flag",
+     "severity": "low",
+     "confidence": "probable",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"nyt-geo\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"nyt-gdpr\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"nyt-s-present\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.spf.missing",
+     "title": "No SPF record",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "FP",
+     "reason": "SPF record exists; TXT inventory capped at 20 before SPF search (fixed Phase 3A, regression test)"
+    },
+    {
+     "checkId": "hdr.xcto.missing",
+     "title": "X-Content-Type-Options: nosniff missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.referrer.missing",
+     "title": "Referrer-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.csp.unsafe-eval",
+     "title": "CSP allows 'unsafe-eval'",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.weak-key",
+     "title": "DKIM selector \"s2\" uses a 1024-bit RSA key",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  },
+  {
+   "site": "https://www.microsoft.com/",
+   "reportId": "86d3047f935891382985511e",
+   "findings": 8,
+   "adjudication": {
+    "FP": 1,
+    "TP": 7
+   },
+   "rows": [
+    {
+     "checkId": "dns.spf.missing",
+     "title": "No SPF record",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "FP",
+     "reason": "SPF record exists; TXT inventory capped at 20 before SPF search (fixed Phase 3A, regression test)"
+    },
+    {
+     "checkId": "dns.dkim.weak-key",
+     "title": "DKIM selector \"selector2\" uses a 1024-bit RSA key",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.xcto.missing",
+     "title": "X-Content-Type-Options: nosniff missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.csp.missing",
+     "title": "Content-Security-Policy header missing",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.referrer.missing",
+     "title": "Referrer-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.permissions.missing",
+     "title": "Permissions-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.frame.missing",
+     "title": "No clickjacking protection (X-Frame-Options / CSP frame-ancestors)",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "js.debug-leftovers",
+     "title": "Debug leftovers in production JavaScript bundle",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  },
+  {
+   "site": "https://www.apple.com/",
+   "reportId": "443ff0bfee7368d8d3cd4ab2",
+   "findings": 8,
+   "adjudication": {
+    "TP": 8
+   },
+   "rows": [
+    {
+     "checkId": "hdr.csp.unsafe-inline",
+     "title": "CSP allows 'unsafe-inline' scripts",
+     "severity": "medium",
+     "confidence": "probable",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.secure.missing",
+     "title": "Cookie \"geo\" missing Secure flag",
+     "severity": "low",
+     "confidence": "probable",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"geo\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.permissions.missing",
+     "title": "Permissions-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.csp.unsafe-eval",
+     "title": "CSP allows 'unsafe-eval'",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.weak-key",
+     "title": "DKIM selector \"selector1\" uses a 1024-bit RSA key",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.weak-key",
+     "title": "DKIM selector \"selector2\" uses a 1024-bit RSA key",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "js.debug-leftovers",
+     "title": "Debug leftovers in production JavaScript bundle",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  },
+  {
+   "site": "https://www.netflix.com/",
+   "reportId": "bd291409957d176f8ebca14c",
+   "findings": 11,
+   "adjudication": {
+    "TP": 9,
+    "FP": 2
+   },
+   "rows": [
+    {
+     "checkId": "cookie.secure.missing",
+     "title": "Cookie \"flwssn\" missing Secure flag",
+     "severity": "low",
+     "confidence": "probable",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.secure.missing",
+     "title": "Cookie \"nfvdid\" missing Secure flag",
+     "severity": "low",
+     "confidence": "probable",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "mixed-content",
+     "title": "Mixed content: HTTP assets on HTTPS page",
+     "severity": "low",
+     "confidence": "probable",
+     "verdict": "FP",
+     "reason": "evidence is an <a href> navigation link, not a subresource (fixed Phase 3A: subresource tags only)"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"flwssn\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"nfvdid\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.spf.missing",
+     "title": "No SPF record",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "FP",
+     "reason": "SPF record exists; TXT inventory capped at 20 before SPF search (fixed Phase 3A, regression test)"
+    },
+    {
+     "checkId": "hdr.csp.missing",
+     "title": "Content-Security-Policy header missing",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.referrer.missing",
+     "title": "Referrer-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.permissions.missing",
+     "title": "Permissions-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.weak-key",
+     "title": "DKIM selector \"k1\" uses a 1024-bit RSA key",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.weak-key",
+     "title": "DKIM selector \"google\" uses a 1024-bit RSA key",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  },
+  {
+   "site": "https://open.spotify.com/",
+   "reportId": "8ba7f40dff9b5d5d5229bd83",
+   "findings": 11,
+   "adjudication": {
+    "TP": 11
+   },
+   "rows": [
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"sp_t\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"sp_new\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"sp_landing\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.caa.missing",
+     "title": "No CAA record",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.referrer.missing",
+     "title": "Referrer-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.permissions.missing",
+     "title": "Permissions-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "disclosure.securitytxt.missing",
+     "title": "No security.txt disclosure contact",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.weak-key",
+     "title": "DKIM selector \"k1\" uses a 1024-bit RSA key",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.weak-key",
+     "title": "DKIM selector \"s2\" uses a 1024-bit RSA key",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.weak-key",
+     "title": "DKIM selector \"google\" uses a 1024-bit RSA key",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.csp.unsafe-eval",
+     "title": "CSP allows 'unsafe-eval'",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  },
+  {
+   "site": "https://x.com/",
+   "reportId": "1ca54a65cc303d2c9fdca826",
+   "findings": 5,
+   "adjudication": {
+    "TP": 4,
+    "FP": 1
+   },
+   "rows": [
+    {
+     "checkId": "cors.reflected",
+     "title": "CORS reflects arbitrary Origin",
+     "severity": "medium",
+     "confidence": "confirmed",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.spf.missing",
+     "title": "No SPF record",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "FP",
+     "reason": "SPF record exists; TXT inventory capped at 20 before SPF search (fixed Phase 3A, regression test)"
+    },
+    {
+     "checkId": "dns.caa.missing",
+     "title": "No CAA record",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.permissions.missing",
+     "title": "Permissions-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.csp.unsafe-inline-ignored",
+     "title": "CSP 'unsafe-inline' present but ignored (nonce/hash script-src)",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  },
+  {
+   "site": "https://www.linkedin.com/",
+   "reportId": "85b6d5313f063432ad098b38",
+   "findings": 6,
+   "adjudication": {
+    "TP": 5,
+    "FP": 1
+   },
+   "rows": [
+    {
+     "checkId": "cookie.httponly.missing",
+     "title": "Session-like cookie \"JSESSIONID\" missing HttpOnly",
+     "severity": "medium",
+     "confidence": "probable",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.secure.missing",
+     "title": "Cookie \"sdui_ver\" missing Secure flag",
+     "severity": "low",
+     "confidence": "probable",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"sdui_ver\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.spf.missing",
+     "title": "No SPF record",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "FP",
+     "reason": "SPF record exists; TXT inventory capped at 20 before SPF search (fixed Phase 3A, regression test)"
+    },
+    {
+     "checkId": "hdr.permissions.missing",
+     "title": "Permissions-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.weak-key",
+     "title": "DKIM selector \"google\" uses a 1024-bit RSA key",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  },
+  {
+   "site": "https://www.india.gov.in/",
+   "reportId": "4b5c713f6c66db8eb9ea73c2",
+   "findings": 9,
+   "adjudication": {
+    "TP": 9
+   },
+   "rows": [
+    {
+     "checkId": "hdr.server.version",
+     "title": "Server header discloses version",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.xcto.missing",
+     "title": "X-Content-Type-Options: nosniff missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.csp.missing",
+     "title": "Content-Security-Policy header missing",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.hsts.missing",
+     "title": "Strict-Transport-Security header missing",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.referrer.missing",
+     "title": "Referrer-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.permissions.missing",
+     "title": "Permissions-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.frame.missing",
+     "title": "No clickjacking protection (X-Frame-Options / CSP frame-ancestors)",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "disclosure.securitytxt.missing",
+     "title": "No security.txt disclosure contact",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.not-found",
+     "title": "No DKIM selector found among common names",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  },
+  {
+   "site": "https://www.onlinesbi.sbi/",
+   "reportId": "d1804e7ae6c3aa06a187eb3b",
+   "findings": 6,
+   "adjudication": {
+    "FP": 1,
+    "TP": 5
+   },
+   "rows": [
+    {
+     "checkId": "mixed-content",
+     "title": "Mixed content: HTTP assets on HTTPS page",
+     "severity": "low",
+     "confidence": "probable",
+     "verdict": "FP",
+     "reason": "evidence is an <a href> navigation link, not a subresource (fixed Phase 3A: subresource tags only)"
+    },
+    {
+     "checkId": "cookie.samesite.missing",
+     "title": "Cookie \"TS0151e286\" missing SameSite",
+     "severity": "low",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.caa.missing",
+     "title": "No CAA record",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "hdr.permissions.missing",
+     "title": "Permissions-Policy header missing",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "disclosure.securitytxt.missing",
+     "title": "No security.txt disclosure contact",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    },
+    {
+     "checkId": "dns.dkim.not-found",
+     "title": "No DKIM selector found among common names",
+     "severity": "info",
+     "confidence": "informational",
+     "verdict": "TP",
+     "reason": "hygiene/info claim verified true as stated (header/cookie/DNS value as observed); TP-if-true per adjudication rule"
+    }
+   ]
+  }
+ ],
+ "totals": {
+  "TP": 159,
+  "FP": 16,
+  "unclear": 1,
+  "candidate": 7
+ },
+ "totalFindings": 183,
+ "byCheckId": {
+  "cookie.httponly.missing": {
+   "TP": 2
+  },
+  "cookie.samesite.missing": {
+   "TP": 25
+  },
+  "cookie.secure.missing": {
+   "TP": 13
+  },
+  "cors.reflected": {
+   "TP": 1
+  },
+  "disclosure.securitytxt.missing": {
+   "TP": 8
+  },
+  "dns.caa.missing": {
+   "TP": 6
+  },
+  "dns.dkim.not-found": {
+   "TP": 7
+  },
+  "dns.dkim.weak-key": {
+   "TP": 18
+  },
+  "dns.dmarc.missing": {
+   "TP": 1
+  },
+  "dns.spf.missing": {
+   "FP": 10
+  },
+  "hdr.csp.missing": {
+   "TP": 9
+  },
+  "hdr.csp.unsafe-eval": {
+   "TP": 7
+  },
+  "hdr.csp.unsafe-inline": {
+   "unclear": 1,
+   "TP": 2
+  },
+  "hdr.csp.unsafe-inline-ignored": {
+   "TP": 3
+  },
+  "hdr.frame.missing": {
+   "TP": 7
+  },
+  "hdr.hsts.missing": {
+   "TP": 4,
+   "FP": 1
+  },
+  "hdr.permissions.missing": {
+   "TP": 17
+  },
+  "hdr.poweredby": {
+   "TP": 1
+  },
+  "hdr.referrer.missing": {
+   "TP": 13
+  },
+  "hdr.server.version": {
+   "FP": 1,
+   "TP": 2
+  },
+  "hdr.xcto.missing": {
+   "TP": 8
+  },
+  "js.debug-leftovers": {
+   "TP": 4
+  },
+  "lib.vulnerable-version": {
+   "candidate": 7
+  },
+  "mixed-content": {
+   "FP": 4
+  },
+  "secret.google-client-key": {
+   "TP": 1
+  }
+ },
+ "labelledFindings": [
+  {
+   "checkId": "cookie.secure.missing",
+   "severity": "low",
+   "confidence": "probable",
+   "probability": 0.9238,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.google.com/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9379,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.google.com/"
+  },
+  {
+   "checkId": "hdr.xcto.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9046,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.google.com/"
+  },
+  {
+   "checkId": "hdr.csp.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9028,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.google.com/"
+  },
+  {
+   "checkId": "hdr.hsts.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9021,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.google.com/"
+  },
+  {
+   "checkId": "hdr.referrer.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9011,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.google.com/"
+  },
+  {
+   "checkId": "hdr.permissions.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8998,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.google.com/"
+  },
+  {
+   "checkId": "dns.dkim.not-found",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8628,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.google.com/"
+  },
+  {
+   "checkId": "dns.spf.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9055,
+   "label": 0,
+   "source": "fp-hunt",
+   "site": "https://github.com/"
+  },
+  {
+   "checkId": "hdr.permissions.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8998,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://github.com/"
+  },
+  {
+   "checkId": "dns.dkim.weak-key",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8768,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://github.com/"
+  },
+  {
+   "checkId": "dns.dkim.weak-key",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8758,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://github.com/"
+  },
+  {
+   "checkId": "dns.dkim.not-found",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8628,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://en.wikipedia.org/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.7646,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://en.wikipedia.org/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.7636,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://en.wikipedia.org/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.7556,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://en.wikipedia.org/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.7502,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://en.wikipedia.org/"
+  },
+  {
+   "checkId": "hdr.referrer.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.6647,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://en.wikipedia.org/"
+  },
+  {
+   "checkId": "hdr.permissions.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.6613,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://en.wikipedia.org/"
+  },
+  {
+   "checkId": "hdr.server.version",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.6613,
+   "label": 0,
+   "source": "fp-hunt",
+   "site": "https://en.wikipedia.org/"
+  },
+  {
+   "checkId": "hdr.frame.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.661,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://en.wikipedia.org/"
+  },
+  {
+   "checkId": "hdr.csp.unsafe-eval",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.5763,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://en.wikipedia.org/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9379,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.youtube.com/"
+  },
+  {
+   "checkId": "hdr.referrer.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9011,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.youtube.com/"
+  },
+  {
+   "checkId": "hdr.csp.unsafe-eval",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8779,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.youtube.com/"
+  },
+  {
+   "checkId": "dns.dkim.not-found",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8628,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.youtube.com/"
+  },
+  {
+   "checkId": "secret.google-client-key",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.0447,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.youtube.com/"
+  },
+  {
+   "checkId": "hdr.csp.unsafe-inline-ignored",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.0069,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.youtube.com/"
+  },
+  {
+   "checkId": "hdr.xcto.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9046,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.amazon.in/"
+  },
+  {
+   "checkId": "dns.caa.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9045,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.amazon.in/"
+  },
+  {
+   "checkId": "hdr.csp.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9028,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.amazon.in/"
+  },
+  {
+   "checkId": "hdr.referrer.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9011,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.amazon.in/"
+  },
+  {
+   "checkId": "hdr.permissions.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8998,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.amazon.in/"
+  },
+  {
+   "checkId": "hdr.frame.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8997,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.amazon.in/"
+  },
+  {
+   "checkId": "dns.dkim.not-found",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8628,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.amazon.in/"
+  },
+  {
+   "checkId": "cookie.secure.missing",
+   "severity": "low",
+   "confidence": "probable",
+   "probability": 0.9214,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.flipkart.com/"
+  },
+  {
+   "checkId": "cookie.secure.missing",
+   "severity": "low",
+   "confidence": "probable",
+   "probability": 0.9214,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.flipkart.com/"
+  },
+  {
+   "checkId": "cookie.secure.missing",
+   "severity": "low",
+   "confidence": "probable",
+   "probability": 0.9214,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.flipkart.com/"
+  },
+  {
+   "checkId": "cookie.secure.missing",
+   "severity": "low",
+   "confidence": "probable",
+   "probability": 0.9207,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.flipkart.com/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9383,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.flipkart.com/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9383,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.flipkart.com/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9383,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.flipkart.com/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9376,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.flipkart.com/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9372,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.flipkart.com/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9363,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.flipkart.com/"
+  },
+  {
+   "checkId": "dns.spf.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9046,
+   "label": 0,
+   "source": "fp-hunt",
+   "site": "https://www.flipkart.com/"
+  },
+  {
+   "checkId": "hdr.xcto.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9046,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.flipkart.com/"
+  },
+  {
+   "checkId": "hdr.hsts.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9021,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.flipkart.com/"
+  },
+  {
+   "checkId": "hdr.referrer.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9011,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.flipkart.com/"
+  },
+  {
+   "checkId": "hdr.permissions.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8998,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.flipkart.com/"
+  },
+  {
+   "checkId": "hdr.frame.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8997,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.flipkart.com/"
+  },
+  {
+   "checkId": "disclosure.securitytxt.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8903,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.flipkart.com/"
+  },
+  {
+   "checkId": "hdr.csp.unsafe-eval",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8621,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.flipkart.com/"
+  },
+  {
+   "checkId": "hdr.csp.unsafe-inline-ignored",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.0064,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.flipkart.com/"
+  },
+  {
+   "checkId": "dns.spf.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.905,
+   "label": 0,
+   "source": "fp-hunt",
+   "site": "https://www.irctc.co.in/"
+  },
+  {
+   "checkId": "hdr.xcto.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9046,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.irctc.co.in/"
+  },
+  {
+   "checkId": "dns.caa.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9033,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.irctc.co.in/"
+  },
+  {
+   "checkId": "hdr.csp.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9028,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.irctc.co.in/"
+  },
+  {
+   "checkId": "hdr.hsts.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9021,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.irctc.co.in/"
+  },
+  {
+   "checkId": "hdr.referrer.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9011,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.irctc.co.in/"
+  },
+  {
+   "checkId": "hdr.permissions.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8998,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.irctc.co.in/"
+  },
+  {
+   "checkId": "hdr.frame.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8997,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.irctc.co.in/"
+  },
+  {
+   "checkId": "disclosure.securitytxt.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8903,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.irctc.co.in/"
+  },
+  {
+   "checkId": "dns.dkim.weak-key",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.876,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.irctc.co.in/"
+  },
+  {
+   "checkId": "cookie.secure.missing",
+   "severity": "medium",
+   "confidence": "probable",
+   "probability": 0.9398,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://vignan.ac.in/"
+  },
+  {
+   "checkId": "cookie.httponly.missing",
+   "severity": "medium",
+   "confidence": "probable",
+   "probability": 0.9395,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://vignan.ac.in/"
+  },
+  {
+   "checkId": "mixed-content",
+   "severity": "low",
+   "confidence": "probable",
+   "probability": 0.9179,
+   "label": 0,
+   "source": "fp-hunt",
+   "site": "https://vignan.ac.in/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.936,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://vignan.ac.in/"
+  },
+  {
+   "checkId": "hdr.poweredby",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9116,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://vignan.ac.in/"
+  },
+  {
+   "checkId": "hdr.server.version",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9082,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://vignan.ac.in/"
+  },
+  {
+   "checkId": "hdr.xcto.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9046,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://vignan.ac.in/"
+  },
+  {
+   "checkId": "hdr.csp.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9028,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://vignan.ac.in/"
+  },
+  {
+   "checkId": "dns.caa.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9027,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://vignan.ac.in/"
+  },
+  {
+   "checkId": "hdr.referrer.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9011,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://vignan.ac.in/"
+  },
+  {
+   "checkId": "dns.dmarc.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9007,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://vignan.ac.in/"
+  },
+  {
+   "checkId": "hdr.permissions.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8998,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://vignan.ac.in/"
+  },
+  {
+   "checkId": "hdr.frame.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8997,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://vignan.ac.in/"
+  },
+  {
+   "checkId": "disclosure.securitytxt.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8903,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://vignan.ac.in/"
+  },
+  {
+   "checkId": "dns.dkim.not-found",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8628,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://vignan.ac.in/"
+  },
+  {
+   "checkId": "js.debug-leftovers",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.4171,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://vignan.ac.in/"
+  },
+  {
+   "checkId": "js.debug-leftovers",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.4087,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://vignan.ac.in/"
+  },
+  {
+   "checkId": "dns.spf.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9023,
+   "label": 0,
+   "source": "fp-hunt",
+   "site": "https://stackoverflow.com/"
+  },
+  {
+   "checkId": "dns.dkim.weak-key",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8758,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://stackoverflow.com/"
+  },
+  {
+   "checkId": "dns.dkim.weak-key",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8758,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://stackoverflow.com/"
+  },
+  {
+   "checkId": "dns.dkim.weak-key",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8753,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://stackoverflow.com/"
+  },
+  {
+   "checkId": "hdr.hsts.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8112,
+   "label": 0,
+   "source": "fp-hunt",
+   "site": "https://stackoverflow.com/"
+  },
+  {
+   "checkId": "disclosure.securitytxt.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.791,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://stackoverflow.com/"
+  },
+  {
+   "checkId": "hdr.csp.unsafe-eval",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.7879,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://stackoverflow.com/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9357,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.reddit.com/"
+  },
+  {
+   "checkId": "dns.spf.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9055,
+   "label": 0,
+   "source": "fp-hunt",
+   "site": "https://www.reddit.com/"
+  },
+  {
+   "checkId": "hdr.csp.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9028,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.reddit.com/"
+  },
+  {
+   "checkId": "hdr.referrer.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9011,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.reddit.com/"
+  },
+  {
+   "checkId": "hdr.permissions.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8998,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.reddit.com/"
+  },
+  {
+   "checkId": "disclosure.securitytxt.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8903,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.reddit.com/"
+  },
+  {
+   "checkId": "dns.dkim.weak-key",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8768,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.reddit.com/"
+  },
+  {
+   "checkId": "mixed-content",
+   "severity": "low",
+   "confidence": "probable",
+   "probability": 0.9074,
+   "label": 0,
+   "source": "fp-hunt",
+   "site": "https://www.bbc.com/"
+  },
+  {
+   "checkId": "hdr.csp.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9028,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.bbc.com/"
+  },
+  {
+   "checkId": "hdr.permissions.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8998,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.bbc.com/"
+  },
+  {
+   "checkId": "dns.dkim.weak-key",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8773,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.bbc.com/"
+  },
+  {
+   "checkId": "hdr.csp.unsafe-inline",
+   "severity": "medium",
+   "confidence": "probable",
+   "probability": 0.9594,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.nytimes.com/"
+  },
+  {
+   "checkId": "cookie.secure.missing",
+   "severity": "low",
+   "confidence": "probable",
+   "probability": 0.9245,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.nytimes.com/"
+  },
+  {
+   "checkId": "cookie.secure.missing",
+   "severity": "low",
+   "confidence": "probable",
+   "probability": 0.9244,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.nytimes.com/"
+  },
+  {
+   "checkId": "cookie.secure.missing",
+   "severity": "low",
+   "confidence": "probable",
+   "probability": 0.9237,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.nytimes.com/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9366,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.nytimes.com/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9363,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.nytimes.com/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9348,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.nytimes.com/"
+  },
+  {
+   "checkId": "dns.spf.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.905,
+   "label": 0,
+   "source": "fp-hunt",
+   "site": "https://www.nytimes.com/"
+  },
+  {
+   "checkId": "hdr.xcto.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9046,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.nytimes.com/"
+  },
+  {
+   "checkId": "hdr.referrer.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9011,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.nytimes.com/"
+  },
+  {
+   "checkId": "hdr.csp.unsafe-eval",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8922,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.nytimes.com/"
+  },
+  {
+   "checkId": "dns.dkim.weak-key",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8767,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.nytimes.com/"
+  },
+  {
+   "checkId": "dns.spf.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9041,
+   "label": 0,
+   "source": "fp-hunt",
+   "site": "https://www.microsoft.com/"
+  },
+  {
+   "checkId": "dns.dkim.weak-key",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8754,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.microsoft.com/"
+  },
+  {
+   "checkId": "hdr.xcto.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8156,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.microsoft.com/"
+  },
+  {
+   "checkId": "hdr.csp.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8125,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.microsoft.com/"
+  },
+  {
+   "checkId": "hdr.referrer.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8095,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.microsoft.com/"
+  },
+  {
+   "checkId": "hdr.permissions.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8072,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.microsoft.com/"
+  },
+  {
+   "checkId": "hdr.frame.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.807,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.microsoft.com/"
+  },
+  {
+   "checkId": "js.debug-leftovers",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.2337,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.microsoft.com/"
+  },
+  {
+   "checkId": "hdr.csp.unsafe-inline",
+   "severity": "medium",
+   "confidence": "probable",
+   "probability": 0.9559,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.apple.com/"
+  },
+  {
+   "checkId": "cookie.secure.missing",
+   "severity": "low",
+   "confidence": "probable",
+   "probability": 0.9329,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.apple.com/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9379,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.apple.com/"
+  },
+  {
+   "checkId": "hdr.permissions.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8998,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.apple.com/"
+  },
+  {
+   "checkId": "hdr.csp.unsafe-eval",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8835,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.apple.com/"
+  },
+  {
+   "checkId": "dns.dkim.weak-key",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.876,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.apple.com/"
+  },
+  {
+   "checkId": "dns.dkim.weak-key",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.876,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.apple.com/"
+  },
+  {
+   "checkId": "js.debug-leftovers",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.0617,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.apple.com/"
+  },
+  {
+   "checkId": "cookie.secure.missing",
+   "severity": "low",
+   "confidence": "probable",
+   "probability": 0.9287,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.netflix.com/"
+  },
+  {
+   "checkId": "cookie.secure.missing",
+   "severity": "low",
+   "confidence": "probable",
+   "probability": 0.9281,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.netflix.com/"
+  },
+  {
+   "checkId": "mixed-content",
+   "severity": "low",
+   "confidence": "probable",
+   "probability": 0.9195,
+   "label": 0,
+   "source": "fp-hunt",
+   "site": "https://www.netflix.com/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9369,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.netflix.com/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9369,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.netflix.com/"
+  },
+  {
+   "checkId": "dns.spf.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.905,
+   "label": 0,
+   "source": "fp-hunt",
+   "site": "https://www.netflix.com/"
+  },
+  {
+   "checkId": "hdr.csp.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9028,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.netflix.com/"
+  },
+  {
+   "checkId": "hdr.referrer.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9011,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.netflix.com/"
+  },
+  {
+   "checkId": "hdr.permissions.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8998,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.netflix.com/"
+  },
+  {
+   "checkId": "dns.dkim.weak-key",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8767,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.netflix.com/"
+  },
+  {
+   "checkId": "dns.dkim.weak-key",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8761,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.netflix.com/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9376,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://open.spotify.com/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9369,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://open.spotify.com/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9357,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://open.spotify.com/"
+  },
+  {
+   "checkId": "dns.caa.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9033,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://open.spotify.com/"
+  },
+  {
+   "checkId": "hdr.referrer.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9011,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://open.spotify.com/"
+  },
+  {
+   "checkId": "hdr.permissions.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8998,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://open.spotify.com/"
+  },
+  {
+   "checkId": "disclosure.securitytxt.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8903,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://open.spotify.com/"
+  },
+  {
+   "checkId": "dns.dkim.weak-key",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8767,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://open.spotify.com/"
+  },
+  {
+   "checkId": "dns.dkim.weak-key",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8767,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://open.spotify.com/"
+  },
+  {
+   "checkId": "dns.dkim.weak-key",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8761,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://open.spotify.com/"
+  },
+  {
+   "checkId": "hdr.csp.unsafe-eval",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8621,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://open.spotify.com/"
+  },
+  {
+   "checkId": "cors.reflected",
+   "severity": "medium",
+   "confidence": "confirmed",
+   "probability": 0.9915,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://x.com/"
+  },
+  {
+   "checkId": "dns.spf.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9081,
+   "label": 0,
+   "source": "fp-hunt",
+   "site": "https://x.com/"
+  },
+  {
+   "checkId": "dns.caa.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9071,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://x.com/"
+  },
+  {
+   "checkId": "hdr.permissions.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8998,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://x.com/"
+  },
+  {
+   "checkId": "hdr.csp.unsafe-inline-ignored",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.0064,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://x.com/"
+  },
+  {
+   "checkId": "cookie.httponly.missing",
+   "severity": "medium",
+   "confidence": "probable",
+   "probability": 0.9691,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.linkedin.com/"
+  },
+  {
+   "checkId": "cookie.secure.missing",
+   "severity": "low",
+   "confidence": "probable",
+   "probability": 0.9276,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.linkedin.com/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9363,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.linkedin.com/"
+  },
+  {
+   "checkId": "dns.spf.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9046,
+   "label": 0,
+   "source": "fp-hunt",
+   "site": "https://www.linkedin.com/"
+  },
+  {
+   "checkId": "hdr.permissions.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8998,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.linkedin.com/"
+  },
+  {
+   "checkId": "dns.dkim.weak-key",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.876,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.linkedin.com/"
+  },
+  {
+   "checkId": "hdr.server.version",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9063,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.india.gov.in/"
+  },
+  {
+   "checkId": "hdr.xcto.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9046,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.india.gov.in/"
+  },
+  {
+   "checkId": "hdr.csp.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9028,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.india.gov.in/"
+  },
+  {
+   "checkId": "hdr.hsts.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9021,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.india.gov.in/"
+  },
+  {
+   "checkId": "hdr.referrer.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9011,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.india.gov.in/"
+  },
+  {
+   "checkId": "hdr.permissions.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8998,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.india.gov.in/"
+  },
+  {
+   "checkId": "hdr.frame.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.8997,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.india.gov.in/"
+  },
+  {
+   "checkId": "disclosure.securitytxt.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8903,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.india.gov.in/"
+  },
+  {
+   "checkId": "dns.dkim.not-found",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8628,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.india.gov.in/"
+  },
+  {
+   "checkId": "mixed-content",
+   "severity": "low",
+   "confidence": "probable",
+   "probability": 0.9192,
+   "label": 0,
+   "source": "fp-hunt",
+   "site": "https://www.onlinesbi.sbi/"
+  },
+  {
+   "checkId": "cookie.samesite.missing",
+   "severity": "low",
+   "confidence": "informational",
+   "probability": 0.9357,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.onlinesbi.sbi/"
+  },
+  {
+   "checkId": "dns.caa.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.9021,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.onlinesbi.sbi/"
+  },
+  {
+   "checkId": "hdr.permissions.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8998,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.onlinesbi.sbi/"
+  },
+  {
+   "checkId": "disclosure.securitytxt.missing",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8903,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.onlinesbi.sbi/"
+  },
+  {
+   "checkId": "dns.dkim.not-found",
+   "severity": "info",
+   "confidence": "informational",
+   "probability": 0.8628,
+   "label": 1,
+   "source": "fp-hunt",
+   "site": "https://www.onlinesbi.sbi/"
+  }
+ ],
+ "bugsFixed": [
+  "dns.spf.missing: TXT cap 20 hid SPF on verification-heavy domains (10/10 FP) \u2014 search full TXT list before display cap",
+  "mixed-content: <a href> navigation links counted as assets (4/4 FP) \u2014 subresource tags only",
+  "hdr.server.version: hostname with digits counted as version (1 FP) \u2014 version-shaped token required"
+ ],
+ "limits": "Single scan per site, point-in-time, bot-wall/response variants possible; adjudicator is the project author-agent, not independent."
+}

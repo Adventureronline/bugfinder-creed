@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-22T11:24:54.407Z",
+  "generatedAt": "2026-12-22T12:35:42.976Z",
   "generator": "scripts/run-eval.mjs (deterministic local fixtures; no external site touched)",
-  "disclosure": "Every number below comes from labelled local fixtures or simulated worlds, disclosed per section. Nothing here is field accuracy on real sites, and there is deliberately no blended single score.",
+  "disclosure": "Every number below is disclosed per section: labelled local fixtures, simulated worlds, a local OWASP Juice Shop instance, and hand-adjudicated Tier 1 scans of 20 popular sites (Phase 3A). None of it is a field-accuracy claim beyond those samples, and there is deliberately no blended single score.",
   "labTwins": {
     "method": "Real Tier 2 engine against a local mock of the /lab vulnerable+fixed twin fixtures (same behaviour as app/lab routes). No external site touched.",
     "checks": [

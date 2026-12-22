@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { validateTargetUrl, isPrivateIp, registrableDomain } from "../lib/policy.js";
-import { checkHeaders, checkCookies, checkCors, checkSecrets, fingerprint, detectJsLibraries, extractSurface, parseCsp, cspScriptPolicy, headerInventory, cookieInventory, dnsInventory, parseSecurityTxt, truncate, orderTlsSans, sanMatchesHost, restrictedSensitiveFeatures } from "../lib/checks.js";
+import { checkHeaders, checkCookies, checkCors, checkSecrets, checkMixedContent, fingerprint, detectJsLibraries, extractSurface, parseCsp, cspScriptPolicy, headerInventory, cookieInventory, dnsInventory, parseSecurityTxt, truncate, orderTlsSans, sanMatchesHost, restrictedSensitiveFeatures } from "../lib/checks.js";
 import { diffFindings, buildScanDiff } from "../lib/diff.js";
 import { toSarif } from "../lib/sarif.js";
 import { isValidScanId } from "../lib/store.js";
@@ -504,7 +504,7 @@ test("verify expiry: pending 24h, verified 30d, effective status flips", () => {
 import {
   runTier2, xssReflection, xssPayload, sqliDecision, openRedirectDecision,
   exposedFileDecision, EXPOSED_PATHS, isCrawlableUrl, extractLinksAndForms,
-  directoryListing, verboseError, TIER2_LIMITS,
+  directoryListing, verboseError, TIER2_LIMITS, sqlErrorSignature,
 } from "../lib/tier2.js";
 
 test("tier2 xss canary: unescaped vs escaped vs absent", () => {
@@ -2002,4 +2002,85 @@ test("2C print routes + monitor page + cron config exist and render print contra
   assert.match(monitorPage, /\/api\/monitor/);
   assert.equal(vercel.crons[0].path, "/api/cron/monitors");
   assert.match(vercel.crons[0].schedule, /^\d+ \d+ \* \* \*$/); // daily
+});
+
+// ---------- Phase 3A: benchmark + FP-hunt fixes + calibration ----------
+import { runFixtureBenchmark, benchmarkScopeDecider, BENCHMARK_GROUND_TRUTH } from "../lib/benchmark.js";
+import { reliabilityBins, brierScore, fitPlatt, applyPlatt, evaluateCalibration } from "../lib/calibration.js";
+
+
+test("Phase 3A fixture benchmark: deterministic, per-class, stored-XSS FN published", async () => {
+  const a = await runFixtureBenchmark();
+  const b = await runFixtureBenchmark();
+  assert.deepEqual(a.totals, b.totals);
+  assert.deepEqual(a.byClass, b.byClass);
+  assert.ok(a.pairs >= 15, `pairs=${a.pairs}`);
+  assert.equal(a.totals.fp, 0);
+  assert.equal(a.byClass["xss-stored"].fn, 1); // expected FN, not hidden
+  assert.equal(a.byClass["xss-reflected"].recall, 1);
+  assert.equal(a.byClass.idor.tp, 2);
+  assert.equal(BENCHMARK_GROUND_TRUTH.length, 15);
+});
+
+test("Phase 3A scope: production still blocks localhost; harness decider pins one origin", () => {
+  const verified = { host: "lab.example.com", status: "verified",
+    expiresAt: new Date(Date.now() + 86400_000).toISOString() };
+  assert.equal(decideScope("http://127.0.0.1:3001/", verified).allowed, false);
+  assert.equal(decideScope("http://localhost:3001/", verified).allowed, false);
+  const harness = benchmarkScopeDecider("http://127.0.0.1:3001");
+  assert.equal(harness("http://127.0.0.1:3001/ftp/").allowed, true);
+  assert.equal(harness("http://127.0.0.1:9999/").allowed, false);
+  assert.equal(harness("https://example.com/").allowed, false);
+  assert.equal(harness("http://127.0.0.1:3001/logout").allowed, false);
+});
+
+test("Phase 3A FP fixes: SPF beyond TXT cap, mixed-content anchors, server hostname", () => {
+  const manyTxt = Array.from({ length: 30 }, (_, i) => `verification-${i}=x`);
+  manyTxt.push("v=spf1 include:_spf.example.com -all");
+  assert.match(dnsInventory({ TXT: manyTxt }).spf, /^v=spf1/);
+  const anchorOnly = `<a href="http://example.com/news">news</a>`;
+  assert.equal(checkMixedContent(anchorOnly, "https://example.com/", true).findings.length, 0);
+  const asset = `<script src="http://example.com/app.js"></script>`;
+  assert.equal(checkMixedContent(asset, "https://example.com/", true).findings.length, 1);
+  const hostname = checkHeaders(H({ server: "mw-web.eqiad.main-5b6b5d4c67-x29mf" }), "https://example.com/", true);
+  assert.equal(hostname.findings.some((f) => f.checkId === "hdr.server.version"), false);
+  const versioned = checkHeaders(H({ server: "nginx/1.18.0 (Ubuntu)" }), "https://example.com/", true);
+  assert.equal(versioned.findings.some((f) => f.checkId === "hdr.server.version"), true);
+});
+
+test("Phase 3A Juice Shop lessons: serve-index listing + SQLITE_ERROR signature", () => {
+  assert.equal(directoryListing("<title>listing directory /ftp/</title>"), true);
+  assert.equal(directoryListing("<title>Index of /files</title>"), true);
+  assert.equal(directoryListing("<title>Home</title>"), false);
+  assert.match(sqlErrorSignature("Error: SQLITE_ERROR: near \"'\": syntax error"), /sqlite_error/i);
+});
+
+test("Phase 3A calibration math: bins, Brier, Platt identity guard", () => {
+  const items = [
+    { probability: 0.9, label: 1 }, { probability: 0.8, label: 1 },
+    { probability: 0.2, label: 0 }, { probability: 0.1, label: 0 },
+  ];
+  assert.equal(brierScore(items), 0.025);
+  const bins = reliabilityBins(items, 5);
+  assert.equal(bins[4].n, 2); assert.equal(bins[4].observedRate, 1);
+  assert.equal(bins[0].n, 1); assert.equal(bins[0].observedRate, 0);
+  // Too few items: identity, not fitted.
+  const small = fitPlatt(items);
+  assert.equal(small.fitted, false);
+  assert.equal(applyPlatt(0.9, small), 0.9);
+  // Ship guard: few negatives -> does not ship even if Brier improves.
+  const skewed = [
+    ...Array.from({ length: 34 }, (_, i) => ({ probability: 0.3 + (i % 7) * 0.1, label: 1 })),
+    ...Array.from({ length: 4 }, () => ({ probability: 0.92, label: 0 })),
+  ];
+  const ev = evaluateCalibration(skewed);
+  assert.equal(ev.platt.ships, false);
+  assert.match(ev.decision, /does NOT ship/);
+  // Balanced, miscalibrated (all p=0.5, mostly positive in train+held):
+  // Platt should move probabilities up and ship if held-out improves.
+  const balanced = [
+    ...Array.from({ length: 60 }, (_, i) => ({ probability: 0.5, label: i % 4 === 3 ? 0 : 1 })),
+  ];
+  const ev2 = evaluateCalibration(balanced);
+  assert.ok(ev2.after.brier < ev2.before.brier);
 });
