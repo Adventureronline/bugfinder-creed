@@ -57,6 +57,20 @@ export function Tier2Report({ report }) {
             {t.reasons?.length ? <> · <span className="muted">{t.reasons.join(", ")}</span></> : null}
             {" "}<span className="muted">(requests so far: {t.requestsUsedAfter})</span></li>))}
       </ol></div> : null}
+    {report.advanced && (report.advanced.idor?.length || report.advanced.graphql ||
+      report.advanced.corsDeep || report.advanced.rateLimit || report.advanced.seeds?.supplied) ? (
+      <div className="card"><h3>Advanced checks (Phase 2B)</h3>
+        {report.advanced.seeds?.supplied ? <p className="muted small">Seeds: {report.advanced.seeds.supplied} supplied, {report.advanced.seeds.queued} queued, {report.advanced.seeds.dropped} dropped (never fetched).</p> : null}
+        {(report.advanced.auth?.aHeaderNames?.length || report.advanced.auth?.bHeaderNames?.length) ?
+          <p className="muted small">Test-account headers used (names only, values never stored): A [{report.advanced.auth.aHeaderNames.join(", ")}] · B [{report.advanced.auth.bHeaderNames.join(", ")}]</p> : null}
+        {report.advanced.idor?.length ? <ul className="small">{report.advanced.idor.map((d, i) => (
+          <li key={i}>IDOR {d.direction} <span className="mono">{d.objectPath}</span> → <strong>{d.verdict}</strong>
+            {" "}(owner HTTP {d.owner.status}/{d.owner.size}B, cross HTTP {d.cross.status}/{d.cross.size}B,
+            unauth HTTP {d.unauth.status}/{d.unauth.size}B; bodies hashed, never stored)</li>))}</ul> : null}
+        {report.advanced.graphql ? <p className="muted small">GraphQL introspection <span className="mono">{report.advanced.graphql.path}</span>: HTTP {report.advanced.graphql.status} → {report.advanced.graphql.verdict}{report.advanced.graphql.typeCount ? ` (${report.advanced.graphql.typeCount} types)` : ""}</p> : null}
+        {report.advanced.corsDeep ? <p className="muted small">CORS deep probe <span className="mono">{report.advanced.corsDeep.path}</span>: {report.advanced.corsDeep.variants.length} Origin variant(s) → {report.advanced.corsDeep.verdict}</p> : null}
+        {report.advanced.rateLimit ? <p className="muted small">Rate-limit probe <span className="mono">{report.advanced.rateLimit.path}</span>: {report.advanced.rateLimit.requests} request(s) [{report.advanced.rateLimit.statuses.join(", ")}] → {report.advanced.rateLimit.verdict}</p> : null}
+      </div>) : null}
     <div className="card"><h3>Coverage &amp; limits</h3>
       <ul>{report.coverage.map((c) => <li key={c}>{c}</li>)}</ul></div>
     <GroundedReport report={report} />

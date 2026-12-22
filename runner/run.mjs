@@ -31,17 +31,32 @@ import { exportBountyReport } from "../lib/bounty-export.js";
 import { buildNucleiCommand, parseNucleiJsonl } from "../lib/nuclei-adapter.js";
 import { applyTriage } from "../lib/triage.js";
 import { redactSecrets } from "../lib/redact.js";
+import { parseHar } from "../lib/har.js";
+import { parseOpenApi } from "../lib/openapi.js";
+import { parseAuthHeaders } from "../lib/auth-headers.js";
 
 export const RUNNER_VERSION = "runner-0.1.0";
 
 export function parseArgs(argv) {
-  const args = { planner: undefined, nuclei: false, confirm: false, authorized: false };
+  const args = { planner: undefined, nuclei: false, confirm: false, authorized: false,
+    authAHeaders: [], authBHeaders: [], graphql: false, corsDeep: false, rateLimit: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--program") args.program = argv[++i];
     else if (a === "--target") args.target = argv[++i];
     else if (a === "--out") args.out = argv[++i];
     else if (a === "--planner") args.planner = argv[++i];
+    else if (a === "--har") args.har = argv[++i];
+    else if (a === "--openapi") args.openapi = argv[++i];
+    else if (a === "--auth-a-header") args.authAHeaders.push(argv[++i]);
+    else if (a === "--auth-b-header") args.authBHeaders.push(argv[++i]);
+    else if (a === "--idor-a-url") args.idorAUrl = argv[++i];
+    else if (a === "--idor-b-url") args.idorBUrl = argv[++i];
+    else if (a === "--graphql") args.graphql = true;
+    else if (a === "--graphql-path") { args.graphql = true; args.graphqlPath = argv[++i]; }
+    else if (a === "--cors-deep") args.corsDeep = true;
+    else if (a === "--rate-limit") args.rateLimit = true;
+    else if (a === "--rate-limit-path") { args.rateLimit = true; args.rateLimitPath = argv[++i]; }
     else if (a === "--nuclei") args.nuclei = true;
     else if (a === "--confirm") args.confirm = true;
     else if (a === "--i-have-authorization") args.authorized = true;
@@ -61,6 +76,21 @@ Options:
   --target <url>            Target URL inside the program scope (required)
   --out <dir>               Output directory (default: runner-output/<host>-<timestamp>)
   --planner agent|baseline  Tier 2 check ordering (default: eval-gate default)
+  --har <file>              HAR recording -> crawl seeds (parsed locally; cookie/
+                            token values and POST bodies are stripped, never sent)
+  --openapi <file>          OpenAPI JSON spec -> GET seeds (YAML not supported)
+  --auth-a-header "N: v"    Test Account A header (repeatable). PREFERRED: env
+  --auth-b-header "N: v"    BFC_AUTH_A / BFC_AUTH_B ("Name: value" lines) so
+                            secrets stay out of shell history. Memory-only:
+                            never written to outputs/audit.
+  --idor-a-url <url>        Object URL owned by Account A (with --idor-b-url:
+  --idor-b-url <url>        object owned by B) -> two-account IDOR differential
+  --graphql [--graphql-path /graphql]
+                            One fixed read-only introspection POST (opt-in)
+  --cors-deep               CORS Origin-variant probe (<=4 GETs, no credentials)
+  --rate-limit [--rate-limit-path /path]
+                            Opt-in rate-limit presence probe (<=20 GETs, stops
+                            on 429/5xx). Default OFF.
   --nuclei                  Also run curated Nuclei templates IF a nuclei binary is
                             already installed (never downloaded; candidates only)
   --confirm                 Actually run (default is dry-run: plan only, 0 requests)
@@ -128,6 +158,49 @@ export async function runRunner(opts = {}) {
   if (opts.planner !== undefined && !["agent", "baseline"].includes(opts.planner))
     refusals.push(`--planner must be "agent" or "baseline".`);
 
+  // --- Phase 2B advanced inputs (seeds + test-account auth) ---
+  // Auth values: env BFC_AUTH_A/B preferred (keeps secrets out of shell
+  // history); --auth-*-header flags override. Memory-only either way.
+  const env = opts.env || process.env;
+  const authInput = (flagLines, envValue, direct) => {
+    if (direct !== undefined) return direct;
+    if (flagLines?.length) return flagLines.join("\n");
+    if (envValue) return String(envValue).replace(/\\n/g, "\n");
+    return undefined;
+  };
+  const authParsedA = parseAuthHeaders(authInput(opts.authAHeaders, env.BFC_AUTH_A, opts.authA));
+  const authParsedB = parseAuthHeaders(authInput(opts.authBHeaders, env.BFC_AUTH_B, opts.authB));
+  if (!authParsedA.ok) refusals.push(`Account A auth headers invalid: ${authParsedA.error}`);
+  if (!authParsedB.ok) refusals.push(`Account B auth headers invalid: ${authParsedB.error}`);
+  const wantIdor = Boolean(opts.idorAUrl || opts.idorBUrl);
+  if (wantIdor && !(opts.idorAUrl && opts.idorBUrl))
+    refusals.push("IDOR differential needs both --idor-a-url and --idor-b-url.");
+  if (wantIdor && (!authParsedA.names.length || !authParsedB.names.length))
+    refusals.push("IDOR differential needs both test accounts: set BFC_AUTH_A/BFC_AUTH_B (preferred) or --auth-a-header/--auth-b-header.");
+  const checks = {
+    idor: wantIdor, graphql: opts.graphql === true,
+    corsDeep: opts.corsDeep === true, rateLimit: opts.rateLimit === true,
+  };
+  let seeds = [];
+  const seedNotes = [];
+  const targetHost = (() => { try { return new URL(opts.target).hostname; } catch { return null; } })();
+  for (const [kind, file, data] of [["har", opts.har, opts.harData], ["openapi", opts.openapi, opts.openapiData]]) {
+    if (!file && data === undefined) continue;
+    let text = data;
+    if (text === undefined) {
+      try { text = await readFile(file, "utf8"); }
+      catch (e) { refusals.push(`Cannot read ${kind} file ${file}: ${e.message}`); continue; }
+    }
+    const parsed = kind === "har"
+      ? parseHar(text, { host: targetHost })
+      : parseOpenApi(text, { host: targetHost, baseUrl: opts.target });
+    if (!parsed.ok) { refusals.push(`${kind} import failed: ${parsed.error}`); continue; }
+    seeds = [...seeds, ...parsed.seeds].slice(0, 50);
+    seedNotes.push(`${kind}: ${parsed.seeds.length} seed(s) kept, ` +
+      `${parsed.stats.nonGetDropped || 0} non-GET dropped, ${parsed.stats.offHostDropped || 0} off-host dropped, ` +
+      `${parsed.stats.sensitiveParamsStripped || 0} credential param(s) stripped`);
+  }
+
   // --- gates that apply even to dry-run ---
   let decision = null;
   if (program && opts.target) {
@@ -167,6 +240,11 @@ export async function runRunner(opts = {}) {
     },
     identification: identificationFor(program),
     attestationComplete: attestation.ok,
+    advanced: {
+      seeds: seeds.length, seedNotes,
+      authAHeaderNames: authParsedA.names, authBHeaderNames: authParsedB.names,
+      checks,
+    },
   } : null;
 
   for (const w of warnings) log(`warning: ${w}`);
@@ -176,6 +254,11 @@ export async function runRunner(opts = {}) {
     log(`Scope decision: ${decision?.allowed ? "ALLOWED" : "DENIED"} — ${(decision?.reasons || []).join(" ")}`);
     log(`Budgets: <=${plan.budgets.maxRequests} engine requests, <=${plan.budgets.rateLimitPerSec} req/s ` +
         `(>=${plan.budgets.minIntervalMs}ms spacing), planner=${plan.budgets.planner}, nuclei=${plan.budgets.nuclei}`);
+    if (plan.advanced.seeds || plan.advanced.authAHeaderNames.length || plan.advanced.authBHeaderNames.length ||
+        Object.values(plan.advanced.checks).some(Boolean))
+      log(`Advanced: seeds=${plan.advanced.seeds} checks=${Object.entries(plan.advanced.checks).filter(([, v]) => v).map(([k]) => k).join(",") || "none"} ` +
+          `authA=[${plan.advanced.authAHeaderNames.join(",")}] authB=[${plan.advanced.authBHeaderNames.join(",")}] (values memory-only, never stored)` +
+          (seedNotes.length ? `; ${seedNotes.join("; ")}` : ""));
     log(`Identification: User-Agent "${plan.identification.userAgent}"` +
         (Object.keys(plan.identification.headers).length
           ? `, headers: ${Object.keys(plan.identification.headers).join(", ")}` : ""));
@@ -212,6 +295,10 @@ export async function runRunner(opts = {}) {
       maxDurationMs: Math.min(600_000, Math.ceil((program.maxRequests / program.rateLimitPerSec) * 1000) + 120_000),
     },
     limitCeilings: { maxRequests: 300, maxDurationMs: 600_000 },
+    seeds, checks,
+    authA: authParsedA.headers, authB: authParsedB.headers,
+    idorObjects: wantIdor ? [{ aUrl: opts.idorAUrl, bUrl: opts.idorBUrl }] : [],
+    graphqlUrl: opts.graphqlPath, rateLimitUrl: opts.rateLimitPath,
   });
 
   // --- optional curated Nuclei (candidates only) ---

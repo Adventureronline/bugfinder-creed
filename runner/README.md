@@ -107,8 +107,42 @@ the exact target host even under a wildcard program scope.
 Checks are the hosted Tier 2 set: bounded crawl, reflected-XSS canary,
 SQLi differential (no extraction), open-redirect proof, exposed-file
 checks (contents never stored), directory-listing/verbose-error.
-GET only, no auth, no POST, no script payloads, hard request/rate/time
-budgets, stop after repeated 5xx. Tier 3 techniques do not exist here.
+GET only (one documented exception below), no script payloads, hard
+request/rate/time budgets, stop after repeated 5xx. Tier 3 techniques
+do not exist here.
+
+### Phase 2B advanced options (authenticated + API)
+
+```bash
+export BFC_AUTH_A=$'Cookie: session=<your-test-account-A>'
+export BFC_AUTH_B=$'Cookie: session=<your-test-account-B>'
+node runner/run.mjs --program programs/<program>.json \
+  --target https://app.example.com/ \
+  --har recording.har --openapi spec.json \
+  --idor-a-url https://app.example.com/api/notes/1 \
+  --idor-b-url https://app.example.com/api/notes/2 \
+  --graphql --cors-deep [--rate-limit --rate-limit-path /health] \
+  --confirm --i-have-authorization
+```
+
+- `--har` / `--openapi`: seed import, parsed locally. HAR cookie/token
+  values and POST bodies are stripped (header names only); OpenAPI is
+  JSON-only (YAML is a known limit). Seeds cap at 50, same-host and
+  scope-checked before queueing.
+- Test-account auth: env `BFC_AUTH_A` / `BFC_AUTH_B` preferred
+  (`Name: value` lines) so secrets stay out of shell history;
+  `--auth-a-header "Name: value"` / `--auth-b-header` also work
+  (repeatable, flags override env). Values are memory-only — never
+  written to report/bounty/audit outputs (header names only).
+- `--idor-a-url` + `--idor-b-url`: two-account IDOR differential
+  (6 GETs: owner/cross/unauthenticated per object; bodies hashed,
+  never stored; probable only).
+- `--graphql [--graphql-path /graphql]`: one fixed read-only
+  introspection POST (the GET-only exception), cap 1 request.
+- `--cors-deep`: evil/null/suffix-trick/http-downgrade Origin variants,
+  cap 4 GETs, no credentials sent.
+- `--rate-limit [--rate-limit-path /path]`: opt-in only (default off);
+  ≤20 GETs to a harmless path, stops on 429/5xx.
 
 ### Optional curated Nuclei (`--nuclei`)
 

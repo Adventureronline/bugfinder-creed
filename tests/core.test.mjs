@@ -1245,8 +1245,12 @@ test("runner dry-run: plan printed, zero fetches; real run needs both flags + at
   assert.equal(noAttest.ok, false);
   assert.match(noAttest.refusals.join(" "), /Attestation/);
   assert.equal(fetched, 0);
-  assert.deepEqual(parseArgs(["--program", "p.json", "--target", "https://x.example/", "--confirm"]),
-    { planner: undefined, nuclei: false, confirm: true, authorized: false, program: "p.json", target: "https://x.example/" });
+  const parsedArgs = parseArgs(["--program", "p.json", "--target", "https://x.example/", "--confirm"]);
+  assert.equal(parsedArgs.confirm, true);
+  assert.equal(parsedArgs.authorized, false);
+  assert.equal(parsedArgs.program, "p.json");
+  assert.equal(parsedArgs.graphql, false);
+  assert.equal(parsedArgs.rateLimit, false);
 });
 
 test("runner confirmed run on mock lab: outputs, audit, identification header", async () => {
@@ -1439,4 +1443,319 @@ test("2A budget: Tier-1 target request cap is 20 and allocation fits", () => {
   // same counter; optional fetches (<=5 bundles + <=5 map HEADs) are
   // guarded by counter checks in scan.js, so total can never exceed cap.
   assert.ok(5 + 5 < BUDGET.maxTargetRequests);
+});
+
+// ---- Phase 2B: authenticated + API testing ----
+import { parseHar } from "../lib/har.js";
+import { parseOpenApi } from "../lib/openapi.js";
+import { parseAuthHeaders } from "../lib/auth-headers.js";
+import { extractObjectIds, validateIdorPair, summarizeResponse, idorDecision } from "../lib/idor.js";
+import { graphqlDecision, corsOriginVariants, corsDeepDecision, rateLimitDecision } from "../lib/api-checks.js";
+
+const SECRET_A = "session=SECRETVALUE_A_12345";
+const SECRET_B = "session=SECRETVALUE_B_67890";
+
+test("2B HAR import: GET seeds only, header values + POST bodies stripped", () => {
+  const har = { log: { entries: [
+    { request: { method: "GET", url: "https://lab.example.com/api/items?id=1&token=SECRETVALUE_A_12345",
+      headers: [{ name: "Cookie", value: SECRET_A }, { name: "Authorization", value: "Bearer SECRETVALUE_A_12345" }] } },
+    { request: { method: "POST", url: "https://lab.example.com/api/login",
+      headers: [{ name: "Content-Type", value: "application/json" }],
+      postData: { text: '{"password":"SECRETVALUE_A_12345"}' } } },
+    { request: { method: "GET", url: "https://other.example.net/x?id=2", headers: [] } },
+    { request: { method: "GET", url: "https://lab.example.com/api/items?id=1", headers: [] } },
+  ] } };
+  const parsed = parseHar(JSON.stringify(har), { host: "lab.example.com" });
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.seeds.length, 1);
+  assert.equal(parsed.seeds[0].url, "https://lab.example.com/api/items?id=1");
+  assert.deepEqual(parsed.seeds[0].params, ["id"]);
+  assert.ok(parsed.headerNames.includes("cookie") && parsed.headerNames.includes("authorization"));
+  assert.equal(parsed.stats.nonGetDropped, 1);
+  assert.equal(parsed.stats.offHostDropped, 1);
+  assert.equal(parsed.stats.sensitiveParamsStripped, 1);
+  assert.ok(!JSON.stringify(parsed).includes("SECRETVALUE"), "no credential value may survive HAR parsing");
+  assert.equal(parseHar("not json").ok, false);
+  assert.equal(parseHar({ log: {} }).ok, false);
+});
+
+test("2B OpenAPI import: GET seeds with placeholders, YAML rejected honestly", () => {
+  const spec = {
+    openapi: "3.0.0", info: { title: "Lab API" },
+    servers: [{ url: "https://lab.example.com/api/v1" }],
+    components: { securitySchemes: { bearer: { type: "http", scheme: "bearer" } } },
+    paths: {
+      "/users/{id}": { get: { parameters: [{ name: "id", in: "path", schema: { type: "integer" } }] },
+        delete: {} },
+      "/search": { get: { parameters: [
+        { name: "q", in: "query", schema: { type: "string", example: "widget" } },
+        { name: "api_key", in: "query", schema: { type: "string", example: "SECRETVALUE_A_12345" } },
+      ] } },
+      "/things/{uuid}": { get: { parameters: [{ name: "uuid", in: "path", schema: { type: "string", format: "uuid" } }] } },
+    },
+  };
+  const parsed = parseOpenApi(JSON.stringify(spec), { host: "lab.example.com" });
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.seeds.length, 3);
+  assert.ok(parsed.seeds.some((s) => s.url === "https://lab.example.com/api/v1/users/1"));
+  assert.ok(parsed.seeds.some((s) => s.url.includes("/search?q=widget") && !s.url.includes("api_key")));
+  assert.ok(parsed.seeds.some((s) => s.url.includes("00000000-0000-4000-8000-000000000000")));
+  assert.equal(parsed.stats.nonGetDropped, 1);
+  assert.ok(parsed.headerNames.includes("authorization"));
+  assert.ok(!JSON.stringify(parsed).includes("SECRETVALUE"));
+  const yaml = parseOpenApi("openapi: 3.0.0\npaths: {}", { baseUrl: "https://lab.example.com" });
+  assert.equal(yaml.ok, false);
+  assert.match(yaml.error, /YAML is a known limit/);
+});
+
+test("2B auth headers: allowlist, forbidden transport headers, no value echo", () => {
+  assert.deepEqual(parseAuthHeaders(`Cookie: ${SECRET_A}`).names, ["cookie"]);
+  assert.deepEqual(parseAuthHeaders({ "x-lab-user": "alice" }).headers, { "x-lab-user": "alice" });
+  assert.equal(parseAuthHeaders("Host: evil.example").ok, false);
+  assert.equal(parseAuthHeaders("User-Agent: spoof").ok, false);
+  assert.equal(parseAuthHeaders("Accept: text/html").ok, false);
+  assert.equal(parseAuthHeaders("garbage line").ok, false);
+  assert.ok(!parseAuthHeaders(`Host: ${SECRET_A}`).error.includes("SECRETVALUE"));
+});
+
+test("2B IDOR decision: probable / fixed-clean / public-clean / inconclusive", () => {
+  const owner = { status: 200, size: 100, sha256: "a".repeat(64) };
+  const crossSame = { status: 200, size: 100, sha256: "a".repeat(64) };
+  const unauthDenied = { status: 401, size: 10, sha256: "b".repeat(64) };
+  assert.equal(idorDecision({ owner, cross: crossSame, unauth: unauthDenied,
+    simCrossOwner: 1, simUnauthOwner: 0 }).verdict, "probable");
+  assert.equal(idorDecision({ owner, cross: { status: 403, size: 5, sha256: "c".repeat(64) },
+    unauth: unauthDenied, simCrossOwner: 0, simUnauthOwner: 0 }).verdict, "clean");
+  assert.equal(idorDecision({ owner, cross: crossSame, unauth: crossSame,
+    simCrossOwner: 1, simUnauthOwner: 1 }).verdict, "clean"); // public object
+  assert.equal(idorDecision({ owner: { status: 401, size: 1, sha256: "d".repeat(64) },
+    cross: crossSame, unauth: unauthDenied, simCrossOwner: 1, simUnauthOwner: 0 }).verdict, "inconclusive");
+  assert.equal(validateIdorPair("https://lab.example.com/object/1", "https://lab.example.com/object/2").ok, true);
+  assert.equal(validateIdorPair("https://lab.example.com/object/1", "https://lab.example.com/object/1").ok, false);
+  assert.equal(validateIdorPair("https://lab.example.com/object", "https://lab.example.com/object/2").ok, false);
+  assert.equal(extractObjectIds("https://lab.example.com/o?id=42")[0].value, "42");
+  const sum = summarizeResponse({ status: 200, body: '{"id":1,"secretField":"SECRETVALUE_A_12345"}', size: 40 });
+  assert.deepEqual(sum.jsonKeys, ["id", "secretField"]);
+  assert.ok(!JSON.stringify(sum).includes("SECRETVALUE"), "hash-only summary must not carry body content");
+});
+
+test("2B GraphQL/CORS/rate-limit decisions", () => {
+  const schema = JSON.stringify({ data: { __schema: { queryType: { name: "Query" },
+    types: [{ name: "Query" }, { name: "User" }] } } });
+  assert.equal(graphqlDecision({ status: 200, body: schema }).verdict, "confirmed");
+  assert.equal(graphqlDecision({ status: 403, body: '{"errors":[{"message":"introspection disabled"}]}' }).verdict, "clean");
+  assert.equal(graphqlDecision({ status: 404, body: "" }).verdict, "clean");
+  const variants = corsOriginVariants("https://lab.example.com/api");
+  assert.deepEqual(variants.map((v) => v.kind), ["evil-origin", "null-origin", "suffix-trick", "http-downgrade"]);
+  assert.equal(variants[2].origin, "https://lab.example.com.evil.example");
+  const vuln = corsDeepDecision([{ kind: "evil-origin", origin: "https://evil.example",
+    status: 200, acao: "https://evil.example", acac: "true" }]);
+  assert.equal(vuln.verdict, "finding");
+  assert.equal(vuln.issues[0].confidence, "confirmed");
+  assert.equal(corsDeepDecision([{ kind: "evil-origin", origin: "https://evil.example",
+    status: 200, acao: "https://lab.example.com", acac: "true" }]).verdict, "clean");
+  assert.equal(rateLimitDecision([{ status: 200 }, { status: 429, retryAfter: "60" }]).verdict, "clean");
+  assert.equal(rateLimitDecision(Array.from({ length: 20 }, () => ({ status: 200 }))).verdict, "probable");
+  assert.equal(rateLimitDecision([{ status: 200 }, { status: 503 }]).verdict, "inconclusive");
+});
+
+// Mock advanced site: IDOR twins, GraphQL twins, CORS, rate-limit.
+function mockAdvanced({ idorVuln = true, graphqlVuln = true, corsVuln = true, rateLimited = true } = {}) {
+  const calls = [];
+  let pingCount = 0;
+  const page = (body, status = 200, headers = {}, contentType = "text/html") =>
+    ({ status, body, size: body.length, contentType, headers: new Headers(headers) });
+  const owners = { 1: "alice", 2: "bob" };
+  const fetcher = async (url, opts = {}) => {
+    calls.push({ url, method: opts.method || "GET", headers: opts.headers || {} });
+    const u = new URL(url);
+    const corsHeaders = corsVuln && opts.headers?.origin
+      ? { "access-control-allow-origin": opts.headers.origin, "access-control-allow-credentials": "true" } : {};
+    if (u.pathname === "/lab")
+      return page(`<html><body><a href="/lab/search?q=widget">s</a></body></html>`, 200, corsHeaders);
+    if (u.pathname === "/lab/search")
+      return page(`<html><body>Results (escaped)</body></html>`, 200, corsHeaders);
+    const objectMatch = u.pathname.match(/^\/lab\/object(?:-safe)?\/(\d+)$/);
+    if (objectMatch) {
+      const id = objectMatch[1];
+      const user = opts.headers?.["x-lab-user"];
+      if (!user) return page('{"error":"unauthenticated"}', 401, {}, "application/json");
+      const safe = u.pathname.includes("object-safe") || !idorVuln;
+      if (safe && owners[id] !== user)
+        return page('{"error":"forbidden"}', 403, {}, "application/json");
+      return page(JSON.stringify({ id, owner: owners[id], kind: "lab-note",
+        title: `Fake lab note ${id}`, body: "Fake private lab content." }), 200, {}, "application/json");
+    }
+    if (u.pathname === "/lab/graphql" || u.pathname === "/lab/graphql-safe") {
+      const safe = u.pathname.endsWith("-safe") || !graphqlVuln;
+      if (safe) return page('{"errors":[{"message":"GraphQL introspection has been disabled"}]}', 403, {}, "application/json");
+      return page(JSON.stringify({ data: { __schema: { queryType: { name: "Query" },
+        mutationType: { name: "Mutation" }, types: [{ name: "Query" }, { name: "LabNote" }] } } }),
+        200, {}, "application/json");
+    }
+    if (u.pathname === "/ping") {
+      pingCount++;
+      if (rateLimited && pingCount >= 3)
+        return page("slow down", 429, { "retry-after": "60" }, "text/plain");
+      return page("pong", 200, {}, "text/plain");
+    }
+    return page("<html><body>Not found</body></html>", 404, corsHeaders);
+  };
+  return { fetcher, calls };
+}
+const ADV_AUTH = { authA: { "x-lab-user": "alice", cookie: SECRET_A },
+  authB: { "x-lab-user": "bob", cookie: SECRET_B } };
+
+test("2B engine IDOR: vulnerable probable, fixed clean, credentials never in report", async () => {
+  const { fetcher } = mockAdvanced({ idorVuln: true });
+  const report = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher, planner: "baseline", limits: { minIntervalMs: 0 },
+    ...ADV_AUTH, checks: { idor: true },
+    idorObjects: [{ aUrl: "https://lab.example.com/lab/object/1", bUrl: "https://lab.example.com/lab/object/2" }],
+  });
+  const idor = report.findings.filter((f) => f.checkId === "tier2.idor.differential");
+  assert.equal(idor.length, 2); // both directions
+  assert.ok(idor.every((f) => f.confidence === "probable" && f.severity === "high"));
+  assert.equal(report.advanced.idor.length, 2);
+  assert.ok(report.advanced.idor.every((d) => d.owner.sha256 && d.cross.status === 200 && d.unauth.status === 401));
+  assert.deepEqual(report.advanced.auth.aHeaderNames, ["cookie", "x-lab-user"]);
+  assert.ok(!JSON.stringify(report).includes("SECRETVALUE"), "auth values must never appear in the report");
+  assert.ok(!JSON.stringify(report).includes("Fake private lab content"), "object bodies must never be stored");
+
+  const fixed = mockAdvanced({ idorVuln: false });
+  const fixedReport = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher: fixed.fetcher, planner: "baseline", limits: { minIntervalMs: 0 },
+    ...ADV_AUTH, checks: { idor: true },
+    idorObjects: [{ aUrl: "https://lab.example.com/lab/object-safe/1", bUrl: "https://lab.example.com/lab/object-safe/2" }],
+  });
+  assert.equal(fixedReport.findings.filter((f) => f.checkId === "tier2.idor.differential").length, 0);
+  assert.ok(fixedReport.negatives.some((n) => n.includes("IDOR differential")));
+});
+
+test("2B engine GraphQL + CORS deep + rate-limit (opt-in), fixed twins clean", async () => {
+  const { fetcher, calls } = mockAdvanced({});
+  const report = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher, planner: "baseline", limits: { minIntervalMs: 0 },
+    checks: { graphql: true, corsDeep: true, rateLimit: true },
+    graphqlUrl: "https://lab.example.com/lab/graphql",
+    rateLimitUrl: "https://lab.example.com/ping",
+  });
+  const gql = report.findings.find((f) => f.checkId === "tier2.graphql.introspection");
+  assert.ok(gql && gql.confidence === "confirmed");
+  assert.equal(calls.filter((c) => c.method === "POST").length, 1, "exactly one introspection POST");
+  const cors = report.findings.find((f) => f.checkId === "tier2.cors.deep");
+  assert.ok(cors && cors.confidence === "confirmed" && cors.severity === "high");
+  assert.equal(report.findings.filter((f) => f.checkId === "tier2.rate-limit.absent").length, 0);
+  assert.ok(report.negatives.some((n) => n.includes("Rate-limit probe") && n.includes("429")));
+
+  const fixed = mockAdvanced({ graphqlVuln: false, corsVuln: false, rateLimited: false });
+  const fixedReport = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher: fixed.fetcher, planner: "baseline", limits: { minIntervalMs: 0 },
+    checks: { graphql: true, corsDeep: true, rateLimit: true },
+    graphqlUrl: "https://lab.example.com/lab/graphql-safe",
+    rateLimitUrl: "https://lab.example.com/ping",
+  });
+  assert.equal(fixedReport.findings.filter((f) => f.checkId === "tier2.graphql.introspection").length, 0);
+  assert.equal(fixedReport.findings.filter((f) => f.checkId === "tier2.cors.deep").length, 0);
+  const rl = fixedReport.findings.find((f) => f.checkId === "tier2.rate-limit.absent");
+  assert.ok(rl && rl.confidence === "probable");
+  assert.equal(fixedReport.advanced.rateLimit.requests, 20);
+
+  // Rate-limit probe is opt-in: without the flag, /ping is never hit.
+  const off = mockAdvanced({});
+  await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher: off.fetcher, planner: "baseline", limits: { minIntervalMs: 0 },
+    rateLimitUrl: "https://lab.example.com/ping",
+  });
+  assert.ok(!off.calls.some((c) => c.url.includes("/ping")));
+  assert.ok(!off.calls.some((c) => c.method === "POST"), "no GraphQL POST without opt-in");
+});
+
+test("2B engine seeds: queued same-host, off-host/denied dropped unfetched", async () => {
+  const { fetcher, calls } = mockAdvanced({});
+  const report = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher, planner: "baseline", limits: { minIntervalMs: 0 },
+    seeds: [
+      { url: "https://lab.example.com/lab/search?q=seeded&token=SECRETVALUE_A_12345", source: "har" },
+      { url: "https://other.example.net/evil?id=1", source: "har" },
+      { url: "https://lab.example.com/logout", source: "openapi" },
+    ],
+  });
+  assert.equal(report.advanced.seeds.queued, 1);
+  assert.equal(report.advanced.seeds.dropped, 2);
+  assert.ok(calls.some((c) => c.url.includes("q=seeded")));
+  assert.ok(!calls.some((c) => c.url.includes("other.example.net")));
+  assert.ok(!calls.some((c) => c.url.includes("/logout")));
+  assert.ok(!JSON.stringify(report).includes("SECRETVALUE"));
+});
+
+test("2B scope denial for new checks: off-scope IDOR/GraphQL never fetched", async () => {
+  const { fetcher, calls } = mockAdvanced({});
+  const report = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher, planner: "baseline", limits: { minIntervalMs: 0 },
+    ...ADV_AUTH, checks: { idor: true, graphql: true },
+    idorObjects: [{ aUrl: "https://other.example.net/object/1", bUrl: "https://other.example.net/object/2" }],
+    graphqlUrl: "https://lab.example.com/logout",
+  });
+  assert.ok(!calls.some((c) => c.url.includes("other.example.net")));
+  assert.ok(!calls.some((c) => c.url.includes("/logout")));
+  assert.equal(report.findings.filter((f) => f.checkId.startsWith("tier2.idor")).length, 0);
+  assert.ok(report.planner.scopeDroppedProposals >= 2);
+  // Unverified host: whole run denied before any fetch, advanced included.
+  let fetched = 0;
+  await assert.rejects(runTier2("https://lab.example.com/lab", {
+    verification: null, checks: { graphql: true, corsDeep: true, rateLimit: true },
+    fetcher: async () => { fetched++; throw new Error("must not fetch"); },
+  }), (e) => e.status === 403);
+  assert.equal(fetched, 0);
+});
+
+test("2B runner: env auth + HAR seeds + IDOR dry-run and confirmed run, no secrets in outputs", async () => {
+  const har = { log: { entries: [
+    { request: { method: "GET", url: "https://lab.example.com/lab/search?q=harseed",
+      headers: [{ name: "Cookie", value: SECRET_A }] } },
+  ] } };
+  const env = { BFC_AUTH_A: `x-lab-user: alice\nCookie: ${SECRET_A}`,
+    BFC_AUTH_B: `x-lab-user: bob\nCookie: ${SECRET_B}` };
+  let fetched = 0;
+  const logs = [];
+  const dry = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    harData: JSON.stringify(har), env,
+    idorAUrl: "https://lab.example.com/lab/object/1",
+    idorBUrl: "https://lab.example.com/lab/object/2",
+    graphql: true, graphqlPath: "/lab/graphql", corsDeep: true,
+    fetcher: async () => { fetched++; throw new Error("must not fetch"); },
+    log: (l) => logs.push(l),
+  });
+  assert.equal(dry.ok, true, JSON.stringify(dry.refusals));
+  assert.equal(fetched, 0);
+  assert.equal(dry.plan.advanced.seeds, 1);
+  assert.deepEqual(dry.plan.advanced.authAHeaderNames, ["cookie", "x-lab-user"]);
+  assert.ok(!logs.join("\n").includes("SECRETVALUE"));
+  assert.ok(!dry.auditLines.join("\n").includes("SECRETVALUE"));
+
+  const { fetcher } = mockAdvanced({});
+  const out = await mkdtemp(path.join(tmpdir(), "bfc-runner-2b-"));
+  const r = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    harData: JSON.stringify(har), env,
+    idorAUrl: "https://lab.example.com/lab/object/1",
+    idorBUrl: "https://lab.example.com/lab/object/2",
+    graphql: true, graphqlPath: "/lab/graphql", corsDeep: true,
+    confirm: true, authorized: true, fetcher, out, log: () => {},
+  });
+  assert.equal(r.ok, true, JSON.stringify(r.refusals));
+  assert.ok(r.report.findings.some((f) => f.checkId === "tier2.idor.differential"));
+  assert.ok(r.report.findings.some((f) => f.checkId === "tier2.graphql.introspection"));
+  for (const file of Object.values(r.outputs)) {
+    const content = await readFileFs(file, "utf8");
+    assert.ok(!content.includes("SECRETVALUE"), `${file} must not contain credential values`);
+  }
+  const args = parseArgs(["--program", "p.json", "--target", "https://x.example/",
+    "--har", "a.har", "--auth-a-header", "x-lab-user: alice", "--graphql", "--rate-limit"]);
+  assert.equal(args.har, "a.har");
+  assert.deepEqual(args.authAHeaders, ["x-lab-user: alice"]);
+  assert.equal(args.graphql, true);
+  assert.equal(args.rateLimit, true);
 });

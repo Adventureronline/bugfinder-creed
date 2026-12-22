@@ -9,7 +9,10 @@ export default function Lab() {
       <li><a href="/lab/redirect?next=/lab">/lab/redirect?next=</a> — open redirect · twin <a href="/lab/redirect-safe?next=/lab">/lab/redirect-safe</a></li>
       <li><a href="/lab/item?id=1">/lab/item?id=</a> — SQLi differential (fake) · twin <a href="/lab/item-safe?id=1">/lab/item-safe</a></li>
       <li><span className="mono">/lab/.env</span> — fake exposed env file · twin <span className="mono">/lab/.env-safe</span> (404)</li>
+      <li><span className="mono">/lab/object/1</span> + <span className="mono">/lab/object/2</span> — IDOR differential (any <span className="mono">x-lab-user</span> reads any object; 1=alice, 2=bob) · twin <span className="mono">/lab/object-safe/1</span> (owner-only 403)</li>
+      <li><span className="mono">POST /lab/graphql</span> — GraphQL introspection enabled (fake schema) · twin <span className="mono">POST /lab/graphql-safe</span> (introspection disabled, 403)</li>
     </ul>
+    <p className="muted">Phase 2B fixtures need the advanced options on the <a href="/tier2">Tier 2 page</a>: IDOR object URLs A=<span className="mono">/lab/object/1</span> B=<span className="mono">/lab/object/2</span> with auth headers <span className="mono">x-lab-user: alice</span> / <span className="mono">x-lab-user: bob</span>, and the GraphQL toggle pointed at <span className="mono">/lab/graphql</span>.</p>
     <p className="muted">Run Tier 2 against <span className="mono">https://bugfinder-creed.vercel.app/lab</span> from the <a href="/tier2">Tier 2 page</a> and the crawl should find these, confirm the vulnerable twins, and leave the fixed twins clean.</p></div>
   </div>);
 }

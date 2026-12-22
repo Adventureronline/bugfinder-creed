@@ -2,6 +2,7 @@ import { runTier2 } from "../../../lib/tier2.js";
 import { decideScope } from "../../../lib/scope.js";
 import { latestVerification, effectiveStatus, audit, verificationConfigured } from "../../../lib/verify.js";
 import { saveTier2Scan } from "../../../lib/store.js";
+import { parseAuthHeaders } from "../../../lib/auth-headers.js";
 export const runtime = "nodejs";
 export const maxDuration = 120;
 // Tier 2 active checks: scope gate first, always. Without DATABASE_URL
@@ -45,8 +46,34 @@ export async function POST(req) {
   recent.push(now); ipHits.set(ip, recent);
   hostCooldown.set(decision.host, now);
   const planner = ["agent", "baseline"].includes(body.planner) ? body.planner : undefined;
+  // Phase 2B advanced options. Auth header values are per-request,
+  // memory-only: validated here, passed to the engine, and never
+  // logged, audited, persisted or echoed (reports carry names only).
+  const authA = parseAuthHeaders(body.authA);
+  const authB = parseAuthHeaders(body.authB);
+  if (!authA.ok || !authB.ok)
+    return Response.json({ error: `Invalid test-account auth headers: ${(!authA.ok ? authA : authB).error}` }, { status: 400 });
+  const seeds = (Array.isArray(body.seeds) ? body.seeds : []).slice(0, 50)
+    .map((seed) => typeof seed === "string"
+      ? { url: seed.slice(0, 2048), source: "seed" }
+      : { url: String(seed?.url || "").slice(0, 2048), source: String(seed?.source || "seed").slice(0, 20) })
+    .filter((seed) => seed.url);
+  const checks = {
+    idor: body.checks?.idor === true,
+    graphql: body.checks?.graphql === true,
+    corsDeep: body.checks?.corsDeep === true,
+    rateLimit: body.checks?.rateLimit === true, // opt-in only
+  };
+  const idorObjects = (Array.isArray(body.idorObjects) ? body.idorObjects : []).slice(0, 10)
+    .map((pair) => ({ aUrl: String(pair?.aUrl || "").slice(0, 2048), bUrl: String(pair?.bUrl || "").slice(0, 2048) }));
+  const pathOpt = (v) => typeof v === "string" && v ? v.slice(0, 2048) : undefined;
   try {
-    const report = await runTier2(body.url, { verification, auditFn: audit, planner });
+    const report = await runTier2(body.url, {
+      verification, auditFn: audit, planner, seeds,
+      authA: authA.headers, authB: authB.headers, checks, idorObjects,
+      graphqlUrl: pathOpt(body.graphqlUrl), corsUrl: pathOpt(body.corsUrl),
+      rateLimitUrl: pathOpt(body.rateLimitUrl),
+    });
     const saved = await saveTier2Scan(report);
     return Response.json({
       ...report,
@@ -54,6 +81,8 @@ export async function POST(req) {
       ...(saved.persisted ? {} : { persistenceNote: "This Tier 2 report could not be saved server-side; it is shown here only." }),
     });
   } catch (e) {
+    if (e.status === 400)
+      return Response.json({ error: e.message }, { status: 400 });
     if (e.status === 403)
       return Response.json({ error: e.message, reasons: e.reasons || [] }, { status: 403 });
     console.error("tier2 run failed:", e?.name || "Error");
