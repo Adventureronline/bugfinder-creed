@@ -1759,3 +1759,244 @@ test("2B runner: env auth + HAR seeds + IDOR dry-run and confirmed run, no secre
   assert.equal(args.graphql, true);
   assert.equal(args.rateLimit, true);
 });
+
+// ---------- Phase 2C: CVSS, monitoring, print, hardening ----------
+import { cvssBaseScore, cvssForFinding, parseCvssVector, severityBand, CVSS_DEFAULTS } from "../lib/cvss.js";
+import { createMonitorService, webhookPayload, publicMonitor, isDue, MIN_CADENCE_HOURS } from "../lib/monitors.js";
+import { buildCsp } from "../lib/security-headers.js";
+import { apiJson, requestId, rateLimitInfo, secretEquals } from "../lib/api-helpers.js";
+import nextConfig, { SECURITY_HEADERS } from "../next.config.mjs";
+import { readFile as readFile2 } from "node:fs/promises";
+
+test("2C CVSS: FIRST known vectors score exactly", () => {
+  // FIRST CVSS v3.1 specification / calculator reference examples.
+  const cases = [
+    ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", 9.8, "Critical"],
+    ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N", 7.5, "High"],
+    ["CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N", 6.1, "Medium"], // reflected XSS
+    ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N", 0, "None"],
+    ["CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H", 7.8, "High"], // local priv-esc
+    ["CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:H", 9.6, "Critical"],
+    ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N", 5.9, "Medium"],
+  ];
+  for (const [vector, score, band] of cases) {
+    const r = cvssBaseScore(vector);
+    assert.equal(r.score, score, vector);
+    assert.equal(r.severityBand, band, vector);
+  }
+  assert.equal(severityBand(0), "None");
+  assert.throws(() => parseCvssVector("CVSS:3.1/AV:X/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"));
+  assert.throws(() => cvssBaseScore("not-a-vector"));
+  // Every default vector parses, scores in range, carries a rationale.
+  for (const [checkId, d] of Object.entries(CVSS_DEFAULTS)) {
+    const r = cvssBaseScore(d.vector);
+    assert.ok(r.score >= 0 && r.score <= 10, checkId);
+    assert.ok(d.rationale.length > 20, checkId);
+  }
+  // Hygiene-only checks are honestly 0.0; unknown/nuclei get labelled generics.
+  assert.equal(cvssForFinding({ checkId: "hdr.xcto.missing" }).score, 0);
+  assert.match(cvssForFinding({ checkId: "nuclei.some-template" }).rationale, /candidate/i);
+  assert.match(cvssForFinding({ checkId: "future.rule" }).rationale, /conservative generic/i);
+  // Findings carry CVSS from construction; severity/confidence untouched.
+  const { findings } = checkHeaders(H({}), "https://example.com", true);
+  for (const f of findings) {
+    assert.ok(f.cvss && typeof f.cvss.score === "number" && f.cvss.vector.startsWith("CVSS:3.1/"), f.checkId);
+    assert.equal(f.confidence, "informational");
+  }
+});
+
+function mockMonitorStore() {
+  const rows = new Map();
+  return {
+    rows,
+    async countCreatedByIpSince(ipHash, sinceIso) {
+      return [...rows.values()].filter((r) => r.creator_ip_hash === ipHash && r.created_at >= sinceIso).length;
+    },
+    async insertMonitor(row) {
+      const stored = { ...row, active: true, last_scan_id: null, last_run_at: null, last_diff: null, created_at: new Date().toISOString() };
+      rows.set(row.id, stored);
+      return stored;
+    },
+    async getMonitor(id) { return rows.get(id) || null; },
+    async updateMonitor(id, patch) { Object.assign(rows.get(id), patch); return rows.get(id); },
+    async deleteMonitor(id) { rows.delete(id); },
+    async listDueMonitors(nowIso, limit = 20) {
+      const now = Date.parse(nowIso);
+      return [...rows.values()].filter((r) => isDue(r, now)).slice(0, limit);
+    },
+  };
+}
+
+test("2C monitors: lifecycle, token auth, cadence gate, webhook redaction (mock DB/fetch)", async () => {
+  const store = mockMonitorStore();
+  let now = Date.parse("2026-12-22T00:00:00Z");
+  const scans = new Map();
+  let scanSeq = 0;
+  const webhookCalls = [];
+  const auditLines = [];
+  const finding = (fp, title) => ({ fingerprint: fp, checkId: "hdr.csp.missing", title, severity: "low", confidence: "informational", evidence: "SECRET-EVIDENCE-VALUE" });
+  const svc = createMonitorService({
+    store,
+    nowFn: () => now,
+    scanFn: async (url) => {
+      scanSeq++;
+      const report = {
+        id: `scan${scanSeq}`.padEnd(24, "0"), tier: 1, startedAt: new Date(now).toISOString(),
+        target: { host: "example.com", finalUrl: url },
+        findings: scanSeq === 1 ? [finding("a", "Old finding")] : [finding("b", "New finding")],
+      };
+      scans.set(report.id, report);
+      return report;
+    },
+    saveScanFn: async () => ({ persisted: true }),
+    getScanFn: async (id) => scans.get(id) || null,
+    webhookFn: async (url, payload) => { webhookCalls.push({ url, payload }); return { delivered: true, status: 200 }; },
+    auditFn: async (host, action, detail) => { auditLines.push(`${action} ${detail}`); },
+  });
+
+  // Validation: cadence below 24h and non-https webhook refused.
+  assert.equal((await svc.createMonitor({ url: "https://example.com", cadenceHours: 1 }, { ip: "1.2.3.4" })).status, 400);
+  assert.equal((await svc.createMonitor({ url: "https://example.com", webhookUrl: "http://hooks.example.com/x" }, { ip: "1.2.3.4" })).status, 400);
+  assert.equal((await svc.createMonitor({ url: "https://127.0.0.1/" }, { ip: "1.2.3.4" })).status, 400);
+
+  const created = await svc.createMonitor(
+    { url: "https://example.com/path?token=should-not-leak", cadenceHours: 24, webhookUrl: "https://hooks.example.com/secret-path" },
+    { ip: "1.2.3.4", requestId: "req-test1234" });
+  assert.equal(created.ok, true);
+  assert.ok(created.manageToken.length >= 32);
+  const stored = store.rows.get(created.id);
+  assert.notEqual(stored.token_hash, created.manageToken); // hash only
+  assert.ok(!JSON.stringify(created.monitor).includes("secret-path")); // webhook URL never echoed
+  assert.ok(!("token_hash" in created.monitor));
+
+  // Status: no token needed, no secrets.
+  const status = await svc.getMonitorStatus(created.id);
+  assert.equal(status.ok, true);
+  assert.equal(status.monitor.webhookConfigured, true);
+  assert.equal((await svc.getMonitorStatus("f".repeat(24))).status, 404);
+  assert.equal((await svc.getMonitorStatus("bogus")).status, 400);
+
+  // Wrong/absent token: same 403 for run and delete; unknown id too.
+  assert.equal((await svc.runMonitor(created.id, { token: "wrong" })).status, 403);
+  assert.equal((await svc.runMonitor("f".repeat(24), { token: created.manageToken })).status, 403);
+  assert.equal((await svc.deleteMonitor(created.id, {})).status, 403);
+  assert.equal(scanSeq, 0); // nothing scanned on auth failure
+
+  // First run: baseline, webhook summary redacted.
+  const run1 = await svc.runMonitor(created.id, { token: created.manageToken }, { requestId: "req-test1234" });
+  assert.equal(run1.ok, true);
+  assert.equal(run1.firstRun, true);
+  assert.equal(webhookCalls.length, 1);
+  const payloadJson = JSON.stringify(webhookCalls[0].payload);
+  assert.ok(!payloadJson.includes("SECRET-EVIDENCE-VALUE"), "webhook must not carry evidence");
+  assert.ok(!payloadJson.includes(created.manageToken), "webhook must not carry the token");
+  assert.ok(!payloadJson.includes("should-not-leak"), "webhook must not carry query strings");
+  assert.ok(auditLines.some((l) => l.includes("req=req-test1234")), "request-id in audit");
+
+  // Cadence gate: immediate re-run refused with nextRunAt, even for cron.
+  const early = await svc.runMonitor(created.id, { token: created.manageToken });
+  assert.equal(early.status, 429);
+  assert.ok(early.nextRunAt);
+  assert.equal((await svc.runMonitor(created.id, { cron: true })).status, 429);
+  assert.equal(scanSeq, 1);
+
+  // After cadence: cron run diffs (1 new, 1 fixed).
+  now += MIN_CADENCE_HOURS * 3600_000 + 1000;
+  const run2 = await svc.runMonitor(created.id, { cron: true });
+  assert.equal(run2.ok, true);
+  assert.deepEqual(run2.counts, { new: 1, fixed: 1, stillOpen: 0, changed: 0 });
+  assert.equal(webhookCalls[1].payload.newFindings[0].title, "New finding");
+  const status2 = await svc.getMonitorStatus(created.id);
+  assert.equal(status2.monitor.lastDiff.counts.new, 1);
+
+  // Creation cap: 5/day/IP.
+  for (let i = 0; i < 4; i++)
+    assert.equal((await svc.createMonitor({ url: "https://example.com" }, { ip: "1.2.3.4" })).ok, true);
+  assert.equal((await svc.createMonitor({ url: "https://example.com" }, { ip: "1.2.3.4" })).status, 429);
+  assert.equal((await svc.createMonitor({ url: "https://example.com" }, { ip: "5.6.7.8" })).ok, true);
+
+  // Delete with token; then status 404.
+  assert.equal((await svc.deleteMonitor(created.id, { token: created.manageToken })).ok, true);
+  assert.equal((await svc.getMonitorStatus(created.id)).status, 404);
+
+  // No store -> honest 503, never a crash.
+  const noDb = createMonitorService({ store: null });
+  assert.equal((await noDb.createMonitor({ url: "https://example.com" })).status, 503);
+  assert.equal((await noDb.runDueMonitors()).status, 503);
+
+  // publicMonitor/webhookPayload shapes stay secret-free.
+  const pub = publicMonitor({ id: "x", host: "h", url: "https://h/", cadence_hours: 24, active: true, token_hash: "abc", webhook_url: "https://hooks.example.com/s", creator_ip_hash: "z" });
+  assert.ok(!JSON.stringify(pub).includes("abc") && !JSON.stringify(pub).includes("hooks.example.com"));
+  const wp = webhookPayload({ monitor: { id: "m", host: "example.com", url: "https://example.com/a?x=1" }, report: { id: "s" }, diff: null, firstRun: true, generatedAt: "t" });
+  assert.equal(wp.url, "https://example.com/a");
+});
+
+test("2C hardening: CSP nonce policy, static headers, API rate-limit/request-id helpers", async () => {
+  const csp = buildCsp("TESTNONCE");
+  assert.match(csp, /script-src 'self' 'nonce-TESTNONCE' 'strict-dynamic'/);
+  assert.ok(!/script-src[^;]*'unsafe-inline'/.test(csp), "no unsafe-inline scripts");
+  assert.ok(!csp.includes("'unsafe-eval'"), "no unsafe-eval in production CSP");
+  assert.match(buildCsp("N", true), /'unsafe-eval'/); // dev HMR only
+  for (const d of ["default-src 'self'", "object-src 'none'", "base-uri 'self'", "frame-ancestors 'self'", "form-action 'self'"])
+    assert.ok(csp.includes(d), d);
+  // Our own Tier 1 header check must see this CSP as present + clean:
+  // nonce script-src, frame-ancestors, no unsafe-inline finding.
+  const own = checkHeaders(H({
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "content-security-policy": csp,
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+  }), "https://bugfinder-creed.vercel.app", true);
+  assert.equal(own.findings.length, 0, JSON.stringify(own.findings.map((f) => f.checkId)));
+  assert.ok(own.negatives.some((n) => n.startsWith("CSP present")));
+
+  const byKey = Object.fromEntries(SECURITY_HEADERS.map((h) => [h.key, h.value]));
+  assert.equal(byKey["X-Content-Type-Options"], "nosniff");
+  assert.match(byKey["Strict-Transport-Security"], /max-age=31536000/);
+  assert.match(byKey["Permissions-Policy"], /camera=\(\)/);
+  assert.equal(byKey["Referrer-Policy"], "strict-origin-when-cross-origin");
+  assert.equal(nextConfig.poweredByHeader, false);
+  const headerRules = await nextConfig.headers();
+  assert.equal(headerRules[0].source, "/:path*");
+
+  // apiJson: request-id + rate-limit trio + Retry-After on 429.
+  const res = apiJson({ error: "slow down" }, {
+    status: 429, requestId: "req-abc12345",
+    rateLimit: rateLimitInfo([1000], 1, 3600_000, 2000),
+  });
+  assert.equal(res.headers.get("x-request-id"), "req-abc12345");
+  assert.equal(res.headers.get("x-ratelimit-limit"), "1");
+  assert.equal(res.headers.get("x-ratelimit-remaining"), "0");
+  assert.ok(Number(res.headers.get("retry-after")) > 0);
+  // Inbound request-id honoured only when sane; garbage replaced.
+  const mkReq = (v) => ({ headers: new Headers(v ? { "x-request-id": v } : {}) });
+  assert.equal(requestId(mkReq("trace-12345678")), "trace-12345678");
+  assert.match(requestId(mkReq("bad id with spaces!!")), /^req-[a-f0-9]+$/);
+  assert.match(requestId(mkReq(null)), /^req-[a-f0-9]+$/);
+  assert.equal(secretEquals("s3cret", "s3cret"), true);
+  assert.equal(secretEquals("s3cret", "other"), false);
+  assert.equal(secretEquals("s3cret", ""), false);
+  assert.equal(secretEquals(null, "s3cret"), false);
+});
+
+test("2C print routes + monitor page + cron config exist and render print contract", async () => {
+  const base = new URL("../", import.meta.url);
+  const scanPrint = await readFile2(new URL("app/scan/[id]/print/page.js", base), "utf8");
+  const tier2Print = await readFile2(new URL("app/tier2/[id]/print/page.js", base), "utf8");
+  const printComp = await readFile2(new URL("components/PrintReport.js", base), "utf8");
+  const monitorPage = await readFile2(new URL("app/monitor/page.js", base), "utf8");
+  const css = await readFile2(new URL("app/globals.css", base), "utf8");
+  const vercel = JSON.parse(await readFile2(new URL("vercel.json", base), "utf8"));
+  assert.match(scanPrint, /PrintReport/);
+  assert.match(tier2Print, /PrintReport/);
+  assert.match(printComp, /window\.print\(\)/);
+  assert.match(printComp, /\[F:\{f\.id\}\]/); // citation ids in print
+  assert.match(printComp, /CVSS v3\.1/);
+  assert.match(css, /@media print/);
+  assert.match(css, /@page\{size:A4/);
+  assert.match(monitorPage, /bfc-monitors/);
+  assert.match(monitorPage, /\/api\/monitor/);
+  assert.equal(vercel.crons[0].path, "/api/cron/monitors");
+  assert.match(vercel.crons[0].schedule, /^\d+ \d+ \* \* \*$/); // daily
+});

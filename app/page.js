@@ -46,6 +46,7 @@ export default function Home() {
       <div className="card"><h3>Live public data</h3><p className="muted">DNS-over-HTTPS, RDAP domain age, Certificate Transparency subdomains, OSV advisories prioritised by CISA KEV + FIRST EPSS — fetched fresh at scan time, degraded honestly when a source is down.</p></div>
       <div className="card"><h3>Coverage &amp; negatives</h3><p className="muted">Every report lists what could not be checked and every check that ran clean. No made-up security grade. Missing-header hygiene is tagged “usually out of scope” for bounty programs.</p></div>
     </div>
+    <div className="card"><h3>Monitor + print (Phase 2C)</h3><p className="muted">Create a <a href="/monitor">monitor</a> to re-scan a site daily and see new / no-longer-observed findings (optional redacted webhook alert). Every finding carries a CVSS v3.1 score with its vector and rationale, and reports have a printable A4 view (Print / Save PDF) with evidence and citations.</p></div>
     <h2>The three tiers</h2>
     <div className="grid">
       <div className="card"><h3>Tier 1 — any URL (live)</h3><p className="muted">Single fetch + redirects, header/cookie/CSP/CORS analysis, TLS, DNS SPF/DMARC/CAA/DKIM, RDAP, CT subdomains with DNS-only takeover candidates, WAF/CDN fingerprint, JS bundle deep-dive (endpoints/routes/source maps), GraphQL fingerprint, JS library versions, masked secret patterns, security.txt. Plus a client-side <a href="/jwt">JWT analyzer</a> — tokens never leave your browser.</p></div>

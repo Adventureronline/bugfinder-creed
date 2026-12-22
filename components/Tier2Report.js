@@ -29,6 +29,7 @@ export function Tier2Report({ report }) {
         {planner.earlyStop ? <> · planner early-stop: {planner.earlyStop}</> : null}
         {planner.scopeDroppedProposals ? <> · {planner.scopeDroppedProposals} proposal(s) dropped by scope gate</> : null}
       </p>}
+      {report.persisted && <p><a className="btn ghost" href={`/tier2/${report.id}/print`}>Print / Save PDF</a></p>}
       {report.persistenceNote && <p className="muted small">{report.persistenceNote}</p>}
       {report.triage && <p className="muted small">{report.triage} <a href="/models">Model card</a></p>}
     </div>

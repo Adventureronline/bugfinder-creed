@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { cvssForFinding } from "../lib/cvss.js";
 export function useScan(id) {
   const [scan, setScan] = useState(null); const [missing, setMissing] = useState(false);
   useEffect(() => {
@@ -34,10 +35,12 @@ export function Missing() {
     <a className="btn" href="/">Run a scan</a></div>);
 }
 export function FindingCard({ f }) {
+  const cvss = f.cvss || cvssForFinding(f); // older stored reports predate Phase 2C
   return (<div id={`finding-${f.id}`} className={`card finding sev-${f.severity}`}>
     <div><span className={`badge sev-${f.severity}`}>{f.severity}</span>
       <span className={`badge conf-${f.confidence}`}>{f.confidence}</span>
       <span className="badge">{f.cwe}</span>
+      <span className="badge" title={`CVSS v3.1 default vector ${cvss.vector}. ${cvss.rationale} CVSS never changes severity/confidence.`}>CVSS {cvss.score.toFixed(1)} {cvss.severityBand}</span>
       {f.kev && <span className="badge sev-high">CISA KEV: actively exploited</span>}
       {f.epss && <span className="badge">EPSS {(f.epss.epss * 100).toFixed(1)}%</span>}
       <span className="badge">{f.bountyEligibility === "usually-out-of-scope" ? "bounty: usually out of scope" : `bounty: ${f.bountyEligibility}`}</span>
@@ -64,7 +67,7 @@ export function toMarkdown(scan) {
   const lines = [`# BugFinder Creed — Tier 1 passive report`, ``,
     `- Target: ${scan.target.finalUrl}`, `- Scan: ${scan.id} · ${scan.startedAt} · ruleset ${scan.rulesetVersion}`,
     `- Requests to target: ${scan.requestsUsed}/${scan.requestBudget}`, ``, `## Coverage`, ...scan.coverage.map((c) => `- ${c}`), ``, `## Findings`];
-  for (const f of scan.findings) lines.push(``, `### ${f.id} ${f.title}`, `- Severity: ${f.severity} · Confidence: ${f.confidence} · ${f.cwe} · bounty: ${f.bountyEligibility}`, ...(f.triage ? [`- ML triage: ${Math.round(f.triage.probability * 100)}% likely true positive (${f.triage.modelVersion}, ${f.triage.mode}; reorders within confidence class only — see /models)`] : []), `- Evidence: ${f.evidence}`, `- Impact: ${f.impact}`, `- Remediation: ${f.remediation}`);
+  for (const f of scan.findings) { const cvss = f.cvss || cvssForFinding(f); lines.push(``, `### ${f.id} ${f.title}`, `- Severity: ${f.severity} · Confidence: ${f.confidence} · ${f.cwe} · bounty: ${f.bountyEligibility}`, `- CVSS v3.1: ${cvss.score.toFixed(1)} ${cvss.severityBand} (${cvss.vector}) — ${cvss.rationale}`, ...(f.triage ? [`- ML triage: ${Math.round(f.triage.probability * 100)}% likely true positive (${f.triage.modelVersion}, ${f.triage.mode}; reorders within confidence class only — see /models)`] : []), `- Evidence: ${f.evidence}`, `- Impact: ${f.impact}`, `- Remediation: ${f.remediation}`); }
   if (scan.profile?.tech?.length) lines.push(``, `## Technology fingerprint`, ...scan.profile.tech.map((t) => `- ${t.name} — ${t.evidence}`));
   if (scan.profile?.dns) { const d = scan.profile.dns; lines.push(``, `## DNS observed`, `- A: ${d.a.join(", ") || "—"}`, `- AAAA: ${d.aaaa.join(", ") || "—"}`, `- NS: ${d.ns.join(", ") || "—"}`, `- MX: ${d.mx.join(", ") || "—"}`, `- SPF: ${d.spf || "—"}`, `- DMARC: ${d.dmarc || "—"}`, `- CAA: ${d.caa.join("; ") || "—"}`); }
   if (scan.surface) { const sf = scan.surface; lines.push(``, `## Attack surface (observed, not probed)`, `- Subdomains (CT${sf.subdomainSource ? ` via ${sf.subdomainSource}` : ""}${sf.subdomainPartial ? ", first page / partial" : ""}): showing ${sf.subdomains.length}${sf.subdomainTotal > sf.subdomains.length ? ` of ${sf.subdomainTotal}` : ""}`, `- API-like endpoints: ${sf.endpoints.join(", ") || "none observed"}`, `- Resource hosts: ${(sf.externalHosts || []).map((h) => `${h.host} (${h.kind}×${h.count})`).join(", ") || "—"}`, `- Internal path samples (showing ${(sf.internalPaths || []).length} of ${sf.internalPathTotal ?? (sf.internalPaths || []).length}): ${(sf.internalPaths || []).join(", ") || "—"}`); }

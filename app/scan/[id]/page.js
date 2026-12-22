@@ -56,6 +56,7 @@ export default function Overview({ params }) {
       <button className="btn ghost" onClick={() => download(`bugfinder-${scan.id}.json`, JSON.stringify(scan, null, 2), "application/json")}>Download JSON</button>{" "}
       <button className="btn ghost" onClick={() => download(`bugfinder-${scan.id}.md`, toMarkdown(scan), "text/markdown")}>Download Markdown</button>{" "}
       <button className="btn ghost" onClick={() => download(`bugfinder-${scan.id}.sarif`, JSON.stringify(toSarif(scan), null, 2), "application/sarif+json")}>Download SARIF</button>{" "}
+      <a className="btn ghost" href={`/scan/${id}/print`}>Print / Save PDF</a>{" "}
       <a className="btn ghost" href={`/scan/${id}/findings`}>View {scan.findings.length} findings →</a>
     </p>
     <GroundedReport report={scan} />

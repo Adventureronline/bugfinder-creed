@@ -42,3 +42,18 @@ ul{padding-left:20px}li{margin:5px 0}.ok{color:var(--ok)}
  .stat{font-size:24px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+/* Phase 2C: printable A4 report (browser Print / Save-as-PDF) */
+.print-finding{border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:14px 0;break-inside:avoid}
+@media print{
+  @page{size:A4;margin:16mm 14mm}
+  body{background:#fff!important;color:#111}
+  .top,footer,.no-print,.tabs{display:none!important}
+  main{max-width:none;padding:0}
+  a{color:#111;text-decoration:none}
+  .card,.print-finding{background:#fff;border-color:#bbb}
+  .muted{color:#444}
+  .evidence{background:#f4f4f4;border-color:#ccc;color:#111}
+  .badge{border-color:#999;color:#111;background:#eee}
+  h1,h2,h3{color:#111;break-after:avoid}
+  table td{border-bottom-color:#ccc}
+}
