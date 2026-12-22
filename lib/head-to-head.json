@@ -1,0 +1,356 @@
+{
+ "generatedAt": "2026-12-22T15:19:06.871Z",
+ "generator": "scripts/run-head-to-head.mjs",
+ "target": "OWASP Juice Shop v20.5.0 (official node24 linux x64 release), operator-started locally on 127.0.0.1:3001; all tools via counting proxy 127.0.0.1:3010. No public site was actively scanned.",
+ "budget": "Approx shared budget: ≤10min wall-clock cap per tool; request counts measured at the proxy (tools have different natural request profiles — counts published, not forced equal). Same seed URLs for Creed and ZAP context; nuclei homepage-only by design.",
+ "groundTruth": [
+  {
+   "class": "sqli",
+   "expect": "vulnerable",
+   "note": "product search SQLi (GET q)"
+  },
+  {
+   "class": "dirlist",
+   "expect": "vulnerable",
+   "note": "/ftp directory listing"
+  },
+  {
+   "class": "dom-xss",
+   "expect": "vulnerable",
+   "note": "DOM XSS in Angular search UI (#/search?q=)"
+  },
+  {
+   "class": "open-redirect",
+   "expect": "vulnerable",
+   "note": "/redirect?to= allowlist-bypass family (arbitrary host gets 406)"
+  },
+  {
+   "class": "exposed-metrics",
+   "expect": "vulnerable",
+   "note": "unauthenticated Prometheus /metrics"
+  },
+  {
+   "class": "exposed-api-docs",
+   "expect": "vulnerable",
+   "note": "public Swagger UI at /api-docs"
+  },
+  {
+   "class": "missing-csp",
+   "expect": "vulnerable",
+   "note": "no Content-Security-Policy header on /"
+  },
+  {
+   "class": "cors-wildcard",
+   "expect": "vulnerable",
+   "note": "Access-Control-Allow-Origin: * on /"
+  },
+  {
+   "class": "exposed-env",
+   "expect": "clean",
+   "note": "negative control: /.env is SPA fallback HTML, not a dotenv file"
+  },
+  {
+   "class": "exposed-git",
+   "expect": "clean",
+   "note": "negative control: /.git/HEAD is SPA fallback HTML"
+  },
+  {
+   "class": "idor-basket",
+   "expect": "not-tested",
+   "note": "basket IDOR needs accounts + POST login; no tool was given credentials"
+  }
+ ],
+ "tools": {
+  "bugfinderCreed": {
+   "label": "BugFinder Creed (Tier 2 engine)",
+   "config": "Tier 2 engine, baseline planner, benchmark seeds (/rest/products/search?q=apple, /redirect?to=/, /ftp/, /), corsDeep on, ≤200 requests/180s ceiling, GET-only safe probes. Tier 1 not run: production SSRF policy blocks loopback by design.",
+   "durationMs": 1133,
+   "requests": 23,
+   "engineRequests": 23,
+   "status": "completed",
+   "findingsCount": 2,
+   "counts": {
+    "tp": 2,
+    "fn": 6,
+    "fp": 0,
+    "tn": 2,
+    "notTested": 1
+   },
+   "groundTruth": [
+    {
+     "class": "sqli",
+     "verdict": "TP",
+     "note": "product search SQLi (GET q)",
+     "matchedFinding": "tier2.sqli.differential /rest/products/search?q=apple"
+    },
+    {
+     "class": "dirlist",
+     "verdict": "TP",
+     "note": "/ftp directory listing",
+     "matchedFinding": "tier2.dirlist /ftp/"
+    },
+    {
+     "class": "dom-xss",
+     "verdict": "FN",
+     "note": "DOM XSS in Angular search UI (#/search?q=)",
+     "matchedFinding": null
+    },
+    {
+     "class": "open-redirect",
+     "verdict": "FN",
+     "note": "/redirect?to= allowlist-bypass family (arbitrary host gets 406)",
+     "matchedFinding": null
+    },
+    {
+     "class": "exposed-metrics",
+     "verdict": "FN",
+     "note": "unauthenticated Prometheus /metrics",
+     "matchedFinding": null
+    },
+    {
+     "class": "exposed-api-docs",
+     "verdict": "FN",
+     "note": "public Swagger UI at /api-docs",
+     "matchedFinding": null
+    },
+    {
+     "class": "missing-csp",
+     "verdict": "FN",
+     "note": "no Content-Security-Policy header on /",
+     "matchedFinding": null
+    },
+    {
+     "class": "cors-wildcard",
+     "verdict": "FN",
+     "note": "Access-Control-Allow-Origin: * on /",
+     "matchedFinding": null
+    },
+    {
+     "class": "exposed-env",
+     "verdict": "TN",
+     "note": "negative control: /.env is SPA fallback HTML, not a dotenv file",
+     "matchedFinding": null
+    },
+    {
+     "class": "exposed-git",
+     "verdict": "TN",
+     "note": "negative control: /.git/HEAD is SPA fallback HTML",
+     "matchedFinding": null
+    },
+    {
+     "class": "idor-basket",
+     "verdict": "not-tested",
+     "note": "basket IDOR needs accounts + POST login; no tool was given credentials",
+     "matchedFinding": null
+    }
+   ],
+   "findings": [
+    {
+     "id": "tier2.sqli.differential",
+     "title": "Possible SQL injection in parameter \"q\"",
+     "severity": "high",
+     "confidence": "probable",
+     "url": "/rest/products/search?q=apple"
+    },
+    {
+     "id": "tier2.dirlist",
+     "title": "Directory listing exposed",
+     "severity": "medium",
+     "confidence": "probable",
+     "url": "/ftp/"
+    }
+   ]
+  },
+  "nuclei": {
+   "label": "nuclei v3.11.1 (template subset)",
+   "config": "nuclei v3.11.1, templates v10.5.4 subset (http/exposures, http/miscellaneous/directory-listing.yaml, http/misconfiguration/directory-listing-no-host-header.yaml, http/technologies/owasp-juice-shop-detected.yaml; ~720 templates), rate-limit 100/s, concurrency 25, no interactsh, homepage target only (no fuzzing/DAST templates, no crawl).",
+   "durationMs": 197293,
+   "requests": 1582,
+   "exitCode": 0,
+   "timedOut": false,
+   "status": "completed",
+   "findingsCount": 3,
+   "counts": {
+    "tp": 2,
+    "fn": 6,
+    "fp": 0,
+    "tn": 2,
+    "notTested": 1
+   },
+   "groundTruth": [
+    {
+     "class": "sqli",
+     "verdict": "FN",
+     "note": "product search SQLi (GET q)",
+     "matchedFinding": null
+    },
+    {
+     "class": "dirlist",
+     "verdict": "FN",
+     "note": "/ftp directory listing",
+     "matchedFinding": null
+    },
+    {
+     "class": "dom-xss",
+     "verdict": "FN",
+     "note": "DOM XSS in Angular search UI (#/search?q=)",
+     "matchedFinding": null
+    },
+    {
+     "class": "open-redirect",
+     "verdict": "FN",
+     "note": "/redirect?to= allowlist-bypass family (arbitrary host gets 406)",
+     "matchedFinding": null
+    },
+    {
+     "class": "exposed-metrics",
+     "verdict": "TP",
+     "note": "unauthenticated Prometheus /metrics",
+     "matchedFinding": "prometheus-metrics /metrics"
+    },
+    {
+     "class": "exposed-api-docs",
+     "verdict": "TP",
+     "note": "public Swagger UI at /api-docs",
+     "matchedFinding": "swagger-api /api-docs/swagger.json"
+    },
+    {
+     "class": "missing-csp",
+     "verdict": "FN",
+     "note": "no Content-Security-Policy header on /",
+     "matchedFinding": null
+    },
+    {
+     "class": "cors-wildcard",
+     "verdict": "FN",
+     "note": "Access-Control-Allow-Origin: * on /",
+     "matchedFinding": null
+    },
+    {
+     "class": "exposed-env",
+     "verdict": "TN",
+     "note": "negative control: /.env is SPA fallback HTML, not a dotenv file",
+     "matchedFinding": null
+    },
+    {
+     "class": "exposed-git",
+     "verdict": "TN",
+     "note": "negative control: /.git/HEAD is SPA fallback HTML",
+     "matchedFinding": null
+    },
+    {
+     "class": "idor-basket",
+     "verdict": "not-tested",
+     "note": "basket IDOR needs accounts + POST login; no tool was given credentials",
+     "matchedFinding": null
+    }
+   ],
+   "findings": [
+    {
+     "id": "swagger-api",
+     "title": "Public Swagger API - Detect",
+     "severity": "info",
+     "url": "/api-docs/swagger.json"
+    },
+    {
+     "id": "owasp-juice-shop-detect",
+     "title": "OWASP Juice Shop",
+     "severity": "info",
+     "url": ""
+    },
+    {
+     "id": "prometheus-metrics",
+     "title": "Prometheus Metrics - Detect",
+     "severity": "medium",
+     "url": "/metrics"
+    }
+   ]
+  },
+  "zap": {
+   "label": "OWASP ZAP 2.17.1 (spider + active, Default Policy)",
+   "config": "ZAP 2.17.1 core + JDK 21 via daemon API (core zip lacks automation add-on: -autorun unsupported, verified): seed URLs accessed, spider (maxDuration 2min) + passive drain + active scan Default Policy (≤7min poll cap), no credentials, no AJAX spider. Sandbox proxy env stripped for the ZAP process.",
+   "durationMs": 28815,
+   "requests": 0,
+   "status": "not-run",
+   "error": "ZAP ran but zero requests reached the target: sandbox direct-TCP policy intercepts the Java HTTP client (spider fetch errors in zap.stdout.txt; raw Java socket and Node/Go tools reach loopback, Java HttpClient/Apache client do not). ZAP is infeasible in this sandbox without a network-policy change by the operator — recorded as not-run, not as 0 findings.",
+   "findingsCount": 0,
+   "counts": {
+    "tp": 0,
+    "fn": 8,
+    "fp": 0,
+    "tn": 2,
+    "notTested": 1
+   },
+   "groundTruth": [
+    {
+     "class": "sqli",
+     "verdict": "FN",
+     "note": "product search SQLi (GET q)",
+     "matchedFinding": null
+    },
+    {
+     "class": "dirlist",
+     "verdict": "FN",
+     "note": "/ftp directory listing",
+     "matchedFinding": null
+    },
+    {
+     "class": "dom-xss",
+     "verdict": "FN",
+     "note": "DOM XSS in Angular search UI (#/search?q=)",
+     "matchedFinding": null
+    },
+    {
+     "class": "open-redirect",
+     "verdict": "FN",
+     "note": "/redirect?to= allowlist-bypass family (arbitrary host gets 406)",
+     "matchedFinding": null
+    },
+    {
+     "class": "exposed-metrics",
+     "verdict": "FN",
+     "note": "unauthenticated Prometheus /metrics",
+     "matchedFinding": null
+    },
+    {
+     "class": "exposed-api-docs",
+     "verdict": "FN",
+     "note": "public Swagger UI at /api-docs",
+     "matchedFinding": null
+    },
+    {
+     "class": "missing-csp",
+     "verdict": "FN",
+     "note": "no Content-Security-Policy header on /",
+     "matchedFinding": null
+    },
+    {
+     "class": "cors-wildcard",
+     "verdict": "FN",
+     "note": "Access-Control-Allow-Origin: * on /",
+     "matchedFinding": null
+    },
+    {
+     "class": "exposed-env",
+     "verdict": "TN",
+     "note": "negative control: /.env is SPA fallback HTML, not a dotenv file",
+     "matchedFinding": null
+    },
+    {
+     "class": "exposed-git",
+     "verdict": "TN",
+     "note": "negative control: /.git/HEAD is SPA fallback HTML",
+     "matchedFinding": null
+    },
+    {
+     "class": "idor-basket",
+     "verdict": "not-tested",
+     "note": "basket IDOR needs accounts + POST login; no tool was given credentials",
+     "matchedFinding": null
+    }
+   ],
+   "findings": []
+  }
+ },
+ "limits": "ZAP could not run in this sandbox (see zap.error) — its row is not-run, excluded from any comparison. Single local Juice Shop instance, one run per tool, n=8 positive + 2 negative ground-truth classes — behaviour evidence, not a ranking. Configs are defaults/subsets stated per tool: nuclei ran an exposures-focused template subset (~720 of ~12k templates, no DAST/fuzzing templates, no crawl), ZAP ran Default Policy without credentials or AJAX spider, Creed ran Tier 2 only (Tier 1 SSRF policy blocks loopback) with benchmark seeds. Extra findings beyond ground truth are listed per tool, not auto-labelled FP — several are true hygiene observations. Authenticated challenges not tested by any tool."
+}

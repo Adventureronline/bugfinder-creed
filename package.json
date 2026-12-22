@@ -11,7 +11,8 @@
     "eval:planner": "node scripts/eval-planner.mjs",
     "eval": "node scripts/run-eval.mjs",
     "runner": "node runner/run.mjs",
-    "benchmark": "node scripts/run-benchmark.mjs"
+    "benchmark": "node scripts/run-benchmark.mjs",
+    "head-to-head": "node scripts/run-head-to-head.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",
