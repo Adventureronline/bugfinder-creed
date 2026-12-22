@@ -21,5 +21,29 @@ export default function Surface({ params }) {
     {s.internalPaths?.length > 0 && <div className="card"><h3>Internal path samples (showing {s.internalPaths.length} of {s.internalPathTotal ?? s.internalPaths.length})</h3>
       <p className="mono">{s.internalPaths.join(" · ")}</p>
       <p className="muted small">Anchor hrefs observed on the scanned page; not crawled in Tier 1.</p></div>}
+    {s.jsBundles?.length > 0 && <div className="card"><h3>JS bundle deep-dive ({s.jsBundles.length} same-host bundle{s.jsBundles.length > 1 ? "s" : ""} fetched, 512 KB cap each)</h3>
+      {s.jsBundles.map((b, i) => <div key={i}>
+        <p className="mono small">{b.scriptUrl} · {Math.round(b.bytes / 1024)} KB{b.truncated ? " (truncated at cap)" : ""}{b.bundler ? ` · ${b.bundler}` : ""}</p>
+        <p className="muted small">
+          {b.endpoints.length ? <>Endpoints: <span className="mono">{b.endpoints.join(" · ")}</span><br /></> : null}
+          {b.routes.length ? <>Client routes: <span className="mono">{b.routes.join(" · ")}</span><br /></> : null}
+          {b.chunks.length ? <>Chunks: <span className="mono">{b.chunks.join(" · ")}</span><br /></> : null}
+          {b.hostnames.length ? <>Hardcoded hosts: <span className="mono">{b.hostnames.join(" · ")}</span><br /></> : null}
+          {b.featureFlags.length ? <>Feature flags: <span className="mono">{b.featureFlags.join(" · ")}</span><br /></> : null}
+          {b.debugSignals.length ? <>Debug leftovers: {b.debugSignals.join("; ")}<br /></> : null}
+          Source map: {b.sourceMap ? <span className="mono">{b.sourceMap}</span> : "none referenced"}{b.sourceMapStatus ? ` · HEAD check HTTP ${b.sourceMapStatus} (body not downloaded)` : ""}
+        </p></div>)}
+      <p className="muted small">Same-host bundles only; cross-host scripts are inventoried, never fetched. Endpoints/routes observed, not probed.</p></div>}
+    {scan.profile?.waf?.length > 0 && <div className="card"><h3>CDN / WAF detected</h3>
+      <table><tbody>{scan.profile.waf.map((w) => <tr key={w.name}><td>{w.name}</td><td>{w.kind}</td><td className="mono small">{w.evidence}</td></tr>)}</tbody></table>
+      <p className="muted small">Edge filtering may block or alter Tier 2 canaries; a clean result behind a WAF is weaker evidence.</p></div>}
+    {scan.profile?.graphql?.detected && <div className="card"><h3>GraphQL surface (passive fingerprint)</h3>
+      <p className="muted small">{scan.profile.graphql.signals.join("; ")}. No GraphQL query was sent in Tier 1 — introspection testing is verified-only (Phase 2B).</p></div>}
+    {scan.profile?.dkim?.length > 0 && <div className="card"><h3>DKIM selectors probed ({scan.profile.dkim.length} common names, DoH TXT)</h3>
+      <table><tbody>{scan.profile.dkim.map((d) => <tr key={d.selector}><td className="mono">{d.selector}</td><td>{d.record ? (d.record.revoked ? "revoked (empty p=)" : `${d.record.keyType}${d.record.keyBits ? ` ~${d.record.keyBits}-bit` : ""}`) : "not found"}</td></tr>)}</tbody></table>
+      <p className="muted small">Custom selectors are not discoverable passively; “not found” is not proof DKIM is absent.</p></div>}
+    {s.takeover?.length > 0 && <div className="card"><h3>Subdomain takeover candidates (DNS-only)</h3>
+      <table><tbody>{s.takeover.map((t) => <tr key={t.subdomain}><td className="mono">{t.subdomain}</td><td className="mono small">CNAME → {t.cname}</td><td>{t.service}</td><td>{t.dangling ? "dangling — verify manually" : "target resolves"}</td></tr>)}</tbody></table>
+      <p className="muted small">Checked via DNS only; no HTTP request was sent to discovered hosts. A dangling record is a candidate, not proof of takeover.</p></div>}
   </div>);
 }

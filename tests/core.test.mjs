@@ -1315,3 +1315,128 @@ test("hosted scope gate unchanged by runner adapter", () => {
   assert.equal(decideScope("https://sub.example.com/", verified).allowed, false);
   assert.match(decideScope("https://example.com/", verified).reasons[0], /ownership-verified until/);
 });
+
+// ---- Phase 2A: deeper Tier-1 recon ----
+import { extractJsIntel, jsIntelFindings, normalizeRoute, takeoverServiceFor, takeoverFinding, detectWaf, parseDkimRecord, dkimFindings, detectGraphql, graphqlFinding, DKIM_SELECTORS } from "../lib/recon.js";
+import { analyzeJwt, sampleTokens, b64urlEncode } from "../lib/jwt.js";
+import { BUDGET } from "../lib/policy.js";
+
+const BUNDLE = `
+  const api = "/api/v2";
+  fetch("/api/v2/users/\${id}/profile");
+  axios.post('/api/v2/login', creds);
+  const x = new XMLHttpRequest(); x.open("GET", "/rest/orders?token=abc123");
+  fetch(\`https://api.example.net/graphql\`, {method:"POST"});
+  const routes = [{path:"/dashboard"}, {path:"/settings/:tab"}];
+  self.webpackChunkapp = []; var chunk = "vendors~main.chunk.js";
+  const flags = { newCheckout: true, betaSearch: false };
+  if (isEnabled("dark-mode")) {}
+  console.log("boot"); console.log(1); console.log(2); console.log(3); console.log(4); console.log(5);
+  // TODO remove debug
+  //# sourceMappingURL=main.js.map
+`;
+
+test("2A JS intel: endpoints/routes/flags/chunks/debug/source-map extracted", () => {
+  const intel = extractJsIntel(BUNDLE, "https://example.com/static/main.js");
+  assert.ok(intel.endpoints.includes("/api/v2/users/:param/profile"), intel.endpoints.join(","));
+  assert.ok(intel.endpoints.includes("/api/v2/login"));
+  assert.ok(intel.endpoints.some((e) => e.includes("/rest/orders") && !e.includes("abc123")), "credential query redacted");
+  assert.ok(intel.endpoints.some((e) => e.includes("api.example.net/graphql")));
+  assert.ok(intel.routes.includes("/dashboard") && intel.routes.includes("/settings/:tab"));
+  assert.equal(intel.sourceMap, "main.js.map");
+  assert.equal(intel.bundler, "webpack");
+  assert.ok(intel.chunks.some((c) => c.includes("chunk")));
+  assert.ok(intel.hostnames.includes("api.example.net"));
+  assert.ok(intel.featureFlags.includes("newCheckout") && intel.featureFlags.includes("dark-mode"));
+  assert.ok(intel.debugSignals.some((d) => d.includes("console")));
+  assert.equal(normalizeRoute("/api/items/${id}?key=secret"), "/api/items/:param");
+});
+
+test("2A source-map finding only when HEAD check says fetchable", () => {
+  const intel = extractJsIntel(BUNDLE, "https://example.com/static/main.js");
+  const exposed = jsIntelFindings(intel, { sourceMapStatus: 200 });
+  assert.ok(exposed.some((f) => f.checkId === "js.sourcemap.exposed" && f.confidence === "candidate"));
+  const blocked = jsIntelFindings(intel, { sourceMapStatus: 403 });
+  assert.ok(!blocked.some((f) => f.checkId === "js.sourcemap.exposed"));
+  const unchecked = jsIntelFindings(intel, {});
+  assert.ok(!unchecked.some((f) => f.checkId === "js.sourcemap.exposed"));
+  assert.ok(exposed.some((f) => f.checkId === "js.debug-leftovers" && f.confidence === "informational"));
+});
+
+test("2A takeover: dangling CNAME to known service is candidate, live is silent", () => {
+  assert.equal(takeoverServiceFor("mysite.github.io."), "GitHub Pages");
+  assert.equal(takeoverServiceFor("app.herokuapp.com"), "Heroku");
+  assert.equal(takeoverServiceFor("bucket.s3-website-us-east-1.amazonaws.com"), "AWS S3");
+  assert.equal(takeoverServiceFor("example.com"), null);
+  const f = takeoverFinding({ subdomain: "old.example.com", cname: "gone.github.io", dangling: true });
+  assert.equal(f.confidence, "candidate");
+  assert.match(f.evidence, /DNS-only signal/);
+  assert.match(f.evidence, /No HTTP request/);
+  assert.equal(takeoverFinding({ subdomain: "old.example.com", cname: "gone.github.io", dangling: false }), null);
+  assert.equal(takeoverFinding({ subdomain: "old.example.com", cname: "example.com", dangling: true }), null);
+});
+
+test("2A JWT: alg=none, expiry, kid, jku, sensitive claims, clean RS256", () => {
+  const now = 1_800_000_000;
+  const mk = (h, p, sig = "c2ln") => `${b64urlEncode(h)}.${b64urlEncode(p)}.${sig}`;
+  const none = analyzeJwt(mk({ alg: "none", typ: "JWT" }, { sub: "1", admin: true, exp: now + 60 }, ""), now);
+  assert.ok(none.ok && none.issues.some((i) => i.id === "alg-none" && i.severity === "high"));
+  const expired = analyzeJwt(mk({ alg: "HS256" }, { sub: "1", iat: now - 7200, exp: now - 3600 }), now);
+  assert.ok(expired.issues.some((i) => i.id === "exp-expired"));
+  assert.ok(expired.issues.some((i) => i.id === "alg-hmac"));
+  const noExp = analyzeJwt(mk({ alg: "HS256" }, { sub: "1", password: "hunter2" }), now);
+  assert.ok(noExp.issues.some((i) => i.id === "exp-missing"));
+  assert.ok(noExp.issues.some((i) => i.id === "sensitive-claims" && i.severity === "high"));
+  const kid = analyzeJwt(mk({ alg: "HS256", kid: "../../dev/null" }, { sub: "1", exp: now + 60 }), now);
+  assert.ok(kid.issues.some((i) => i.id === "kid-injection" && i.severity === "high"));
+  const jku = analyzeJwt(mk({ alg: "RS256", jku: "https://evil.example/keys.json" }, { sub: "1", exp: now + 60 }), now);
+  assert.ok(jku.issues.some((i) => i.id === "jku-x5u" && i.severity === "high"));
+  const clean = analyzeJwt(mk({ alg: "RS256", typ: "JWT", kid: "key-1" }, { sub: "u1", iss: "https://issuer.example", iat: now - 60, exp: now + 900 }), now);
+  assert.ok(clean.ok && !clean.issues.some((i) => ["high", "medium"].includes(i.severity)), JSON.stringify(clean.issues));
+  assert.equal(analyzeJwt("not-a-jwt", now).ok, false);
+  assert.equal(analyzeJwt("a.b", now).ok, false);
+  for (const s of sampleTokens(now)) assert.ok(analyzeJwt(s.token, now).ok, s.label);
+});
+
+test("2A WAF/CDN fingerprints from headers and cookies", () => {
+  assert.ok(detectWaf({ "cf-ray": "abc-DEL", server: "cloudflare" }, []).some((w) => w.name === "Cloudflare"));
+  assert.ok(detectWaf({ "x-vercel-id": "iad1::xyz" }, []).some((w) => w.name === "Vercel"));
+  assert.ok(detectWaf({}, ["incap_ses_123"]).some((w) => w.name.includes("Imperva")));
+  assert.ok(detectWaf({ "x-amz-cf-id": "xyz" }, ["aws-waf-token"]).length >= 1);
+  assert.equal(detectWaf({ server: "nginx" }, ["session"]).length, 0);
+});
+
+test("2A DKIM parsing, key-size estimate, weak/missing findings", () => {
+  const fakeKey = (bytes) => Buffer.alloc(bytes, 7).toString("base64");
+  assert.equal(parseDkimRecord(`v=DKIM1; k=rsa; p=${fakeKey(294)}`).keyBits, 2048);
+  assert.equal(parseDkimRecord(`v=DKIM1; k=rsa; p=${fakeKey(162)}`).keyBits, 1024);
+  assert.equal(parseDkimRecord("v=DKIM1; k=rsa; p=").revoked, true);
+  assert.equal(parseDkimRecord("v=spf1 -all"), null);
+  const weak = dkimFindings("example.com", [{ selector: "google", record: parseDkimRecord(`v=DKIM1; p=${fakeKey(162)}`) }]);
+  assert.ok(weak.findings.some((f) => f.checkId === "dns.dkim.weak-key"));
+  const none = dkimFindings("example.com", DKIM_SELECTORS.map((selector) => ({ selector, record: null })));
+  assert.ok(none.findings.some((f) => f.checkId === "dns.dkim.not-found" && f.confidence === "informational"));
+  assert.match(none.findings[0].evidence, /not proof DKIM is absent/);
+  const strong = dkimFindings("example.com", [{ selector: "google", record: parseDkimRecord(`v=DKIM1; p=${fakeKey(294)}`) }]);
+  assert.equal(strong.findings.length, 0);
+  assert.ok(strong.negatives[0].includes("2048"));
+});
+
+test("2A GraphQL passive fingerprint, no query sent", () => {
+  const gql = detectGraphql(['<script>fetch("/graphql")</script>', "new ApolloClient({}) // GraphiQL"]);
+  assert.equal(gql.detected, true);
+  assert.ok(gql.endpoints.includes("/graphql"));
+  const f = graphqlFinding(gql, "https://example.com");
+  assert.equal(f.confidence, "informational");
+  assert.match(f.evidence, /No GraphQL query was sent/);
+  assert.equal(detectGraphql(["<html>plain site</html>"]).detected, false);
+  assert.equal(graphqlFinding(detectGraphql(["plain"]), "https://example.com"), null);
+});
+
+test("2A budget: Tier-1 target request cap is 20 and allocation fits", () => {
+  assert.equal(BUDGET.maxTargetRequests, 20);
+  // Worst-case allocation: primary+5 redirects, CORS+redirects share the
+  // same counter; optional fetches (<=5 bundles + <=5 map HEADs) are
+  // guarded by counter checks in scan.js, so total can never exceed cap.
+  assert.ok(5 + 5 < BUDGET.maxTargetRequests);
+});
