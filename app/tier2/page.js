@@ -199,6 +199,7 @@ export default function Tier2() {
       </div>}
       <p className="small"><label><input type="checkbox" checked={checkDomXss} onChange={(e) => setCheckDomXss(e.target.checked)} />{" "}
         <strong>DOM XSS static analysis</strong> — source→sink tracing in ≤3 same-host bundles (candidate only, nothing executed)</label></p>
+      <p className="small muted">Execution proof is runner-only (Phase 4A): the hosted app never executes target JavaScript — free-tier serverless cannot run a real browser reliably. Use the self-hosted runner with <span className="mono">--dom-exec</span> + your own Chrome (playwright-core) to confirm a DOM candidate in a real browser.</p>
       <p className="small"><label><input type="checkbox" checked={checkAuthHardening} onChange={(e) => setCheckAuthHardening(e.target.checked)} />{" "}
         <strong>Auth hardening</strong> — session-cookie Domain/Path scope, optional reset-token sample pattern (value never stored)</label></p>
       {checkAuthHardening && <label className="small">Sample password-reset token (optional; analysed in memory, never stored/reported)

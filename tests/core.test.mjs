@@ -2621,3 +2621,144 @@ test("3C cli: arg parsing, mock-fetch scan, exit codes, tier2 note", async () =>
   assert.equal(pkg.bin["bugfinder-creed"], "cli/bugfinder-creed.mjs");
   assert.equal(pkg.private, true, "not published yet — Adventurer flips this");
 });
+
+// --- Phase 4A: headless DOM execution proof (runner-only) ---
+import {
+  makeCanaryToken, canaryPayload, canaryInitScript, buildInjectionUrls,
+  domExecVerdict, domExecFindings, sourcesFromReport,
+} from "../lib/dom-exec.js";
+import { runDomExec, detectPlaywright, PLAYWRIGHT_INSTALL } from "../runner/dom-runner.mjs";
+
+test("4A dom-exec pure logic: canary, URL construction, verdicts", () => {
+  const token = makeCanaryToken(() => "abc123");
+  assert.equal(token, "bfcabc123");
+  assert.match(canaryPayload(token), /bfc-canary data-bfc-token="bfcabc123"/);
+  assert.match(canaryPayload(token), /__bfcCanary\('bfcabc123'\)/);
+  assert.match(canaryInitScript(token), /window\.__bfcCanary/);
+  const { urls, skipped } = buildInjectionUrls("https://app.example.com/#/search", {
+    sources: ["location.hash", "location.search", "postMessage event.data"], token,
+  });
+  assert.ok(urls.length <= 5);
+  assert.equal(urls[0].injectionPoint, "hash");
+  assert.match(decodeURIComponent(urls[0].url), /bfc-canary/);
+  assert.ok(urls.some((u) => u.injectionPoint.startsWith("search:")));
+  assert.equal(skipped.length, 1);
+  assert.match(skipped[0].reason, /not URL-injectable/);
+  assert.equal(domExecVerdict({ token, events: [{ token }], markerInDom: true }).verdict, "confirmed");
+  assert.equal(domExecVerdict({ token, events: [{ token: "bfcother" }], markerInDom: true }).verdict, "probable");
+  assert.equal(domExecVerdict({ token, events: [], markerInDom: false }).verdict, "inconclusive");
+  assert.match(domExecVerdict({ token }).reason, /does NOT prove/);
+  const findings = domExecFindings([
+    { url: "https://app.example.com/#x", injectionPoint: "hash", source: "location.hash", verdict: "confirmed", reason: "executed", events: [{ token }], markerInDom: true },
+    { url: "https://app.example.com/?q=x", injectionPoint: "search:q", source: "location.search", verdict: "inconclusive", reason: "none", events: [], markerInDom: false },
+  ], token);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].checkId, "tier2.dom.xss.confirmed");
+  assert.equal(findings[0].confidence, "confirmed");
+  assert.ok(findings[0].cvss.score > 0);
+  assert.deepEqual(sourcesFromReport({ findings: [{ checkId: "dom.xss.candidate", title: "Possible DOM XSS: location.hash flows into innerHTML assignment" }] }), ["location.hash"]);
+  assert.deepEqual(sourcesFromReport({ findings: [] }), ["location.hash", "location.search"]);
+  // Lab fixture flow is static-candidate-flagged.
+  const labScript = `var q = decodeURIComponent(location.hash.slice(1)); document.getElementById("lab-out").innerHTML = q;`;
+  assert.ok(analyzeDomXss(labScript).length >= 1);
+  const safeScript = `var q = decodeURIComponent(location.hash.slice(1)); document.getElementById("lab-out").textContent = q;`;
+  assert.equal(analyzeDomXss(safeScript).length, 0);
+});
+
+function mockBrowser(mode, visited) {
+  return async () => ({
+    newContext: async () => ({
+      addInitScript: async () => {},
+      newPage: async () => {
+        let current = "";
+        return {
+          on: () => {},
+          route: async () => {},
+          goto: async (url) => { current = url; visited.push(url); },
+          waitForTimeout: async () => {},
+          evaluate: async (fn, token) => mode === "vuln"
+            ? { events: [{ token }], marker: true }
+            : mode === "probable"
+              ? { events: [], marker: true }
+              : { events: [], marker: false },
+          close: async () => {},
+        };
+      },
+      close: async () => {},
+    }),
+    close: async () => {},
+  });
+}
+
+test("4A dom-runner: mock browser vuln confirmed / safe inconclusive / scope denial / playwright absent", async () => {
+  const allow = () => ({ allowed: true, reasons: [] });
+  const visited = [];
+  const vuln = await runDomExec({
+    target: "https://lab.example.com/lab/dom-exec", sources: ["location.hash"],
+    scopeDecider: allow, browserFactory: mockBrowser("vuln", visited), token: "bfctest1",
+  });
+  assert.equal(vuln.skipped, false);
+  assert.equal(vuln.results[0].verdict, "confirmed");
+  assert.equal(vuln.findings[0].checkId, "tier2.dom.xss.confirmed");
+  assert.equal(visited.length, 1);
+  const safe = await runDomExec({
+    target: "https://lab.example.com/lab/dom-exec-safe", sources: ["location.hash"],
+    scopeDecider: allow, browserFactory: mockBrowser("safe", []), token: "bfctest2",
+  });
+  assert.equal(safe.results[0].verdict, "inconclusive");
+  assert.equal(safe.findings.length, 0);
+  const probable = await runDomExec({
+    target: "https://lab.example.com/lab/dom-exec", sources: ["location.hash"],
+    scopeDecider: allow, browserFactory: mockBrowser("probable", []), token: "bfctest3",
+  });
+  assert.equal(probable.findings[0].checkId, "tier2.dom.xss.probable");
+  // Scope denial: browser never launched.
+  let launched = 0;
+  const denied = await runDomExec({
+    target: "https://other.example.com/", sources: ["location.hash"],
+    scopeDecider: () => ({ allowed: false, reasons: ["out of scope"] }),
+    browserFactory: async () => { launched++; throw new Error("must not launch"); },
+  });
+  assert.equal(denied.skipped, true);
+  assert.equal(denied.pagesVisited, 0);
+  assert.equal(launched, 0);
+  // Playwright absent: graceful skip with install instructions, no download.
+  const absent = await detectPlaywright(async () => { throw new Error("Cannot find module"); });
+  assert.equal(absent.available, false);
+  assert.match(absent.instructions, /npm install --save-dev playwright-core/);
+  assert.match(PLAYWRIGHT_INSTALL, /never auto-downloaded/);
+  const skipped = await runDomExec({
+    target: "https://lab.example.com/lab/dom-exec", sources: ["location.hash"],
+    scopeDecider: allow, importer: async () => { throw new Error("nope"); },
+  });
+  assert.equal(skipped.skipped, true);
+  assert.match(skipped.reason, /not installed/);
+  assert.equal(skipped.findings.length, 0);
+});
+
+test("4A runner integration: --dom-exec gates (dry-run zero browser, confirmed run finding)", async () => {
+  assert.equal(parseArgs(["--program", "p.json", "--target", "https://x.example/", "--dom-exec"]).domExec, true);
+  assert.equal(parseArgs(["--program", "p.json", "--target", "https://x.example/"]).domExec, false);
+  let launched = 0;
+  const dry = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab/dom-exec",
+    domExec: true, fetcher: async () => { throw new Error("must not fetch"); },
+    domBrowserFactory: async () => { launched++; throw new Error("must not launch"); },
+    log: () => {},
+  });
+  assert.equal(dry.ok, true);
+  assert.equal(dry.dryRun, true);
+  assert.equal(launched, 0);
+  assert.equal(dry.plan.advanced.checks.domExec, true);
+  const { fetcher } = mockSite();
+  const out = await mkdtemp(path.join(tmpdir(), "bfc-domexec-"));
+  const r = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    confirm: true, authorized: true, domExec: true, fetcher, out,
+    domBrowserFactory: mockBrowser("vuln", []), log: () => {},
+  });
+  assert.equal(r.ok, true, JSON.stringify(r.refusals));
+  assert.ok(r.report.findings.some((f) => f.checkId === "tier2.dom.xss.confirmed"));
+  assert.equal(r.report.advanced.domExec.skipped, false);
+  assert.ok(r.report.coverage.some((c) => /DOM execution proof/.test(c)));
+});

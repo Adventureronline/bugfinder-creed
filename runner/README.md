@@ -181,6 +181,37 @@ node runner/run.mjs --program programs/<program>.json \
   server-side fetching. The canary returns fixed text; only hashes
   are stored server-side.
 
+### Phase 4A DOM execution proof (`--dom-exec`, runner-only)
+
+The hosted app never executes target JavaScript (free-tier serverless
+cannot run a real browser reliably; hosted DOM findings stay static
+candidates). Execution proof happens here, with a real browser on
+your machine:
+
+```bash
+npm install --save-dev playwright-core   # no browser download
+node runner/run.mjs --program programs/<program>.json \
+  --target https://app.example.com/ --dom-xss --dom-exec \
+  --confirm --i-have-authorization
+```
+
+- Uses your installed Google Chrome (channel `chrome`) or
+  `BFC_CHROME_PATH=/path/to/chrome`. Nothing is auto-downloaded; if
+  playwright-core/Chrome is absent the check skips with instructions
+  and static candidates are unchanged.
+- Same gates as every runner check (automation + attestation +
+  `--confirm --i-have-authorization`); dry-run sends zero navigations.
+  Every injection URL is scope-checked before launch; out-of-scope
+  subresources are aborted. ≤5 pages, 15s/page, stops at first proof.
+- A benign canary (marker element + hook call, nothing exfiltrated) is
+  injected via hash/search points from the static sources found.
+  **Confirmed** = hook executed in-page; **probable** = marker reached
+  the DOM without observed execution; **inconclusive** = neither
+  (not proof of safety). `--dom-exec-screenshot` saves local PNGs.
+- Practice on the lab twins: `--target https://bugfinder-creed.vercel.app/lab/dom-exec`
+  (vulnerable) vs `/lab/dom-exec-safe` (textContent), with the
+  lab-local program file.
+
 ### Optional curated Nuclei (`--nuclei`)
 
 Only if a `nuclei` binary is already on your PATH (never downloaded,

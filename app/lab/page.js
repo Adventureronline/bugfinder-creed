@@ -17,6 +17,7 @@ export default function Lab() {
       <li><span className="mono">/lab/api/item?id=</span> — API type confusion 500 + OPTIONS advertises PUT/DELETE/TRACE · twin <span className="mono">/lab/api/item-safe</span> (400, safe Allow)</li>
       <li><span className="mono">POST /lab/api/profile</span> — mass assignment (unknown fields echoed) · twin <span className="mono">POST /lab/api/profile-safe</span> (allowlisted fields)</li>
       <li><span className="mono">/lab/fetch?url=</span> — blind SSRF shape (fetches only this deployment&apos;s own signed canary URLs) · twin <span className="mono">/lab/fetch-safe</span> (allowlist)</li>
+      <li><a href="/lab/dom-exec">/lab/dom-exec</a> — real DOM XSS flow (location.hash → innerHTML, canary-shaped fragments only) for runner <span className="mono">--dom-exec</span> proof · twin <a href="/lab/dom-exec-safe">/lab/dom-exec-safe</a> (textContent)</li>
       <li><span className="mono">/lab/dom-fixture.js</span> — DOM XSS source→sink text for static analysis (never invoked) with textContent fixed twin in the same bundle</li>
     </ul>
     <script src="/lab/dom-fixture.js"></script>

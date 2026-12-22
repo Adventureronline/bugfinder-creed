@@ -34,6 +34,8 @@ import { redactSecrets } from "../lib/redact.js";
 import { parseHar } from "../lib/har.js";
 import { parseOpenApi } from "../lib/openapi.js";
 import { parseAuthHeaders } from "../lib/auth-headers.js";
+import { runDomExec } from "./dom-runner.mjs";
+import { sourcesFromReport, DOM_EXEC_HONESTY } from "../lib/dom-exec.js";
 
 export const RUNNER_VERSION = "runner-0.1.0";
 
@@ -41,7 +43,7 @@ export function parseArgs(argv) {
   const args = { planner: undefined, nuclei: false, confirm: false, authorized: false,
     authAHeaders: [], authBHeaders: [], graphql: false, corsDeep: false, rateLimit: false,
     storedXss: false, storedXssPost: false, domXss: false, authHardening: false,
-    logoutInvalidation: false, apiFuzz: false, massAssignmentPost: false, blindSsrf: false };
+    logoutInvalidation: false, apiFuzz: false, massAssignmentPost: false, blindSsrf: false, domExec: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--program") args.program = argv[++i];
@@ -65,6 +67,8 @@ export function parseArgs(argv) {
     else if (a === "--stored-listing-url") args.storedListingUrl = argv[++i];
     else if (a === "--stored-param") args.storedParam = argv[++i];
     else if (a === "--dom-xss") args.domXss = true;
+    else if (a === "--dom-exec") args.domExec = true;
+    else if (a === "--dom-exec-screenshot") { args.domExec = true; args.domExecScreenshot = true; }
     else if (a === "--auth-hardening") args.authHardening = true;
     else if (a === "--logout-url") { args.logoutInvalidation = true; args.logoutUrl = argv[++i]; }
     else if (a === "--protected-url") args.protectedUrl = argv[++i];
@@ -113,6 +117,12 @@ Options:
                             (state-changing, separate opt-in).
   --dom-xss                 DOM XSS static source->sink analysis on <=3
                             same-host bundles (candidate only, no execution)
+  --dom-exec                DOM XSS EXECUTION proof in headless Chrome on
+                            YOUR machine (Phase 4A, runner-only; hosted app
+                            never executes target JS). Needs playwright-core
+                            + system Chrome (never auto-downloaded):
+                            npm i -D playwright-core. <=5 pages, scope-gated.
+                            --dom-exec-screenshot also saves local PNGs.
   --auth-hardening          Session-cookie Domain/Path scope (+ reset-token
                             sample via env BFC_RESET_TOKEN_SAMPLE, never stored)
   --logout-url <url> [--protected-url <url>]
@@ -221,7 +231,7 @@ export async function runRunner(opts = {}) {
     logoutInvalidation: opts.logoutInvalidation === true,
     apiFuzz: opts.apiFuzz === true,
     massAssignmentPost: opts.massAssignmentPost === true,
-    blindSsrf: opts.blindSsrf === true,
+    blindSsrf: opts.blindSsrf === true, domExec: opts.domExec === true,
   };
   if (checks.logoutInvalidation && !opts.logoutUrl)
     refusals.push("Logout-invalidation check needs --logout-url <url> (explicit, yours).");
@@ -408,6 +418,42 @@ export async function runRunner(opts = {}) {
         `${err ? `; nuclei exited with an error (${redactSecrets(String(err.message || err)).slice(0, 120)})` : ""}. ` +
         `Template matches are candidates, never confirmed.`);
       audit("nuclei.finish", `candidates=${parsed.findings.length} malformed=${parsed.malformed} offScope=${parsed.offScope}`);
+    }
+  }
+
+  // --- Phase 4A: DOM execution proof (runner-side browser only) ---
+  if (checks.domExec) {
+    const domExec = await runDomExec({
+      target: opts.target,
+      sources: sourcesFromReport(report),
+      scopeDecider,
+      identification: identificationFor(program),
+      browserFactory: opts.domBrowserFactory,
+      importer: opts.domImporter,
+      screenshotDir: opts.domExecScreenshot ? (opts.out || "runner-output") : undefined,
+      log,
+    });
+    report.advanced = report.advanced || {};
+    report.advanced.domExec = {
+      skipped: domExec.skipped, reason: domExec.reason || null,
+      token: domExec.token, pagesVisited: domExec.pagesVisited,
+      results: domExec.results.map(({ url, injectionPoint, source, verdict, markerInDom, navError, screenshot }) =>
+        ({ url, injectionPoint, source, verdict, markerInDom, navError, screenshot })),
+      skippedSources: domExec.skippedSources,
+    };
+    if (domExec.skipped) {
+      report.coverage.push(`DOM execution proof skipped: ${domExec.reason} ${DOM_EXEC_HONESTY}`);
+      audit("dom-exec.skipped", domExec.reason);
+    } else {
+      report.findings = applyTriage([...report.findings, ...domExec.findings]);
+      report.summary = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+      for (const f of report.findings) report.summary[f.severity] = (report.summary[f.severity] || 0) + 1;
+      report.coverage.push(
+        `DOM execution proof (headless Chrome on hunter machine, <=5 scope-gated pages): ` +
+        `${domExec.results.map((r) => `${r.injectionPoint}=${r.verdict}`).join(", ") || "no pages"}. ` +
+        `Confirmed = canary hook executed; probable = marker reached DOM without observed execution; ` +
+        `inconclusive is not proof of safety.`);
+      audit("dom-exec.finish", `pages=${domExec.pagesVisited} findings=${domExec.findings.length}`);
     }
   }
 
