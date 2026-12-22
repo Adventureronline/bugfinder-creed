@@ -18,5 +18,16 @@
     "next": "^16.5.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
-  }
+  },
+  "bin": {
+    "bugfinder-creed": "cli/bugfinder-creed.mjs"
+  },
+  "files": [
+    "cli/",
+    "action/",
+    "runner/",
+    "lib/",
+    "programs/",
+    "README.md"
+  ]
 }

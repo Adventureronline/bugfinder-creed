@@ -2345,3 +2345,279 @@ test("3B scope denial: unverified host denied before any 3B fetch", async () => 
     (e) => e.status === 403);
   assert.equal(fetched, 0);
 });
+
+// ---- Phase 3C platform -------------------------------------------------
+import {
+  createApiKeyService, generateApiKey, hashApiKey, isApiKeyFormat,
+  keyDisplayPrefix, publicApiKey, utcDay, API_KEY_PREFIX,
+  DEFAULT_RATE_PER_DAY, MAX_KEYS_PER_IP_PER_DAY,
+} from "../lib/api-keys.js";
+import {
+  buildOpenApiSpec, runBatch, requireApiKey, summarizeScanResult,
+  V1_ROUTES, MAX_BATCH_URLS,
+} from "../lib/developer-api.js";
+import { countBySeverity, meetsThreshold as sevMeets } from "../lib/severity.js";
+import {
+  parseActionConfig, buildSummaryMarkdown, evaluateReport, runAction,
+} from "../action/run.mjs";
+import { parseCliArgs, runCli, formatSummary, CLI_VERSION } from "../cli/bugfinder-creed.mjs";
+import { readFileSync } from "node:fs";
+
+function mockKeyStore() {
+  const rows = new Map(); const usage = new Map();
+  return {
+    rows, usage,
+    async countCreatedByIpSince(ipHash) {
+      return [...rows.values()].filter((r) => r.creator_ip_hash === ipHash).length;
+    },
+    async insertKey(row) {
+      const stored = { ...row, created_at: "2026-12-22T00:00:00.000Z", last_used_at: null, revoked: false };
+      rows.set(row.id, stored); return stored;
+    },
+    async getKeyByHash(h) { return [...rows.values()].find((r) => r.key_hash === h) || null; },
+    async touchKey(id, at) { rows.get(id).last_used_at = at; },
+    async revokeKey(id) { rows.get(id).revoked = true; return rows.get(id); },
+    async getUsage(keyId, day) { return usage.get(`${keyId}|${day}`) || 0; },
+    async consumeUsage(keyId, day, limit) {
+      const k = `${keyId}|${day}`; const cur = usage.get(k) || 0;
+      if (cur >= limit) return null;
+      usage.set(k, cur + 1); return cur + 1;
+    },
+  };
+}
+
+test("3C api keys: create shows key once, hash-only storage, auth + revoke", async () => {
+  const store = mockKeyStore();
+  const audits = [];
+  const svc = createApiKeyService({ store, auditFn: async (...a) => audits.push(a), nowFn: () => Date.parse("2026-12-22T10:00:00Z") });
+  const created = await svc.createKey({ label: "ci" }, { ip: "1.2.3.4", requestId: "req-test" });
+  assert.equal(created.ok, true);
+  assert.ok(isApiKeyFormat(created.apiKey));
+  assert.ok(created.apiKey.startsWith(API_KEY_PREFIX));
+  assert.equal(created.key.ratePerDay, DEFAULT_RATE_PER_DAY);
+  assert.equal(created.key.prefix, keyDisplayPrefix(created.apiKey));
+  const stored = [...store.rows.values()][0];
+  assert.equal(stored.key_hash, hashApiKey(created.apiKey));
+  assert.ok(!JSON.stringify(stored).includes(created.apiKey), "raw key never stored");
+  assert.ok(!JSON.stringify(created.key).includes("key_hash"));
+  assert.ok(!JSON.stringify(audits).includes(created.apiKey), "raw key never audited");
+
+  const auth = await svc.authenticate(created.apiKey);
+  assert.equal(auth.ok, true);
+  assert.equal(auth.usageToday, 0);
+  assert.equal(auth.rateLimit.limit, DEFAULT_RATE_PER_DAY);
+  // Unknown / malformed / wrong keys are indistinguishable 401s.
+  const flipped = created.apiKey.slice(0, -1) + (created.apiKey.endsWith("0") ? "1" : "0");
+  for (const bad of [null, "", "nope", generateApiKey(), flipped])
+    assert.equal((await svc.authenticate(bad)).status, 401, String(bad));
+
+  const revoked = await svc.revokeKey(created.apiKey);
+  assert.equal(revoked.ok, true); assert.equal(revoked.alreadyRevoked, false);
+  assert.equal((await svc.authenticate(created.apiKey)).status, 401);
+  assert.equal((await svc.revokeKey(created.apiKey)).alreadyRevoked, true);
+  assert.equal((await svc.revokeKey(generateApiKey())).status, 401);
+  assert.equal(publicApiKey(stored).revoked, true);
+});
+
+test("3C api keys: daily quota consumes atomically and resets next UTC day", async () => {
+  const store = mockKeyStore();
+  let now = Date.parse("2026-12-22T23:59:00Z");
+  const svc = createApiKeyService({ store, auditFn: async () => {}, nowFn: () => now });
+  const created = await svc.createKey({ ratePerDay: 2 }, { ip: "5.6.7.8" });
+  const { keyRow } = await svc.authenticate(created.apiKey);
+  assert.equal((await svc.consumeQuota(keyRow)).usageToday, 1);
+  const second = await svc.consumeQuota(keyRow);
+  assert.equal(second.usageToday, 2); assert.equal(second.rateLimit.remaining, 0);
+  const over = await svc.consumeQuota(keyRow);
+  assert.equal(over.ok, false); assert.equal(over.status, 429);
+  assert.ok(over.rateLimit.resetSeconds <= 120);
+  assert.ok(store.rows.get(keyRow.id).last_used_at, "last_used stamped");
+  now = Date.parse("2026-12-23T00:01:00Z");
+  assert.equal(utcDay(now), "2026-12-23");
+  assert.equal((await svc.consumeQuota(keyRow)).usageToday, 1, "new UTC day, fresh quota");
+  // Creation cap per IP.
+  const svc2 = createApiKeyService({ store: mockKeyStore(), auditFn: async () => {} });
+  for (let i = 0; i < MAX_KEYS_PER_IP_PER_DAY; i++)
+    assert.equal((await svc2.createKey({}, { ip: "9.9.9.9" })).ok, true);
+  assert.equal((await svc2.createKey({}, { ip: "9.9.9.9" })).status, 429);
+  assert.equal((await svc2.createKey({}, { ip: "8.8.8.8" })).ok, true);
+  // No DB -> honest 503.
+  const noDb = createApiKeyService({ store: null });
+  assert.equal((await noDb.createKey({})).status, 503);
+  assert.equal((await noDb.authenticate(generateApiKey())).status, 503);
+  assert.equal((await noDb.authenticate(null)).status, 401, "unauthenticated is 401 even without DB");
+  assert.equal((await noDb.authenticate("garbage")).status, 401);
+});
+
+test("3C v1 auth gate: unauthenticated gets 401 with docs pointer", async () => {
+  const store = mockKeyStore();
+  const svc = createApiKeyService({ store, auditFn: async () => {} });
+  const req = (headers = {}) => new Request("https://app.example/api/v1/scan", { method: "POST", headers });
+  const denied = await requireApiKey(req(), { service: svc });
+  assert.equal(denied.ok, false);
+  assert.equal(denied.response.status, 401);
+  const body = await denied.response.json();
+  assert.equal(body.docs, "/developers");
+  assert.equal(body.openapi, "/api/v1/openapi.json");
+  const created = await svc.createKey({}, { ip: "1.1.1.1" });
+  const allowed = await requireApiKey(
+    req({ authorization: `Bearer ${created.apiKey}` }), { service: svc });
+  assert.equal(allowed.ok, true);
+});
+
+test("3C openapi: generated spec covers every v1 route with bearer auth", () => {
+  const spec = buildOpenApiSpec("https://bugfinder-creed.vercel.app");
+  assert.equal(spec.openapi, "3.1.0");
+  assert.equal(spec.servers[0].url, "https://bugfinder-creed.vercel.app");
+  assert.equal(spec.components.securitySchemes.bearerAuth.scheme, "bearer");
+  for (const route of V1_ROUTES) {
+    const op = spec.paths[route.path]?.[route.method];
+    assert.ok(op, `${route.method} ${route.path} in spec`);
+    assert.equal(Boolean(op.security), route.auth, `${route.path} auth flag`);
+    if (route.quota) assert.ok(op.responses[429], `${route.path} documents 429`);
+  }
+  assert.ok(spec.paths["/api/v1/scan"].post.requestBody);
+  assert.equal(spec.components.schemas.BatchRequest.properties.urls.maxItems, MAX_BATCH_URLS);
+});
+
+test("3C batch: cap, per-URL summaries, partial failures, quota stop", async () => {
+  const report = (host) => ({
+    id: "a".repeat(24), startedAt: "2026-12-22T00:00:00Z", rulesetVersion: "tier1-0.4.0",
+    target: { host, finalUrl: `https://${host}/` },
+    findings: [
+      { title: "Low thing", severity: "low", confidence: "probable", checkId: "x.low" },
+      { title: "High thing", severity: "high", confidence: "confirmed", checkId: "x.high" },
+    ],
+  });
+  assert.equal((await runBatch([], {})).status, 400);
+  assert.equal((await runBatch(Array(MAX_BATCH_URLS + 1).fill("https://example.com"), {})).status, 400);
+
+  let quotaLeft = 2;
+  const r = await runBatch(
+    ["https://example.com", "not a url ::", "https://fail.example", "https://example.org", "https://example.net"],
+    {
+      scanFn: async (url) => {
+        if (url.includes("fail.example")) throw new Error("target unreachable");
+        return report(new URL(url).hostname);
+      },
+      saveFn: async () => ({ persisted: true }),
+      consumeFn: async () => quotaLeft-- > 0
+        ? { ok: true, rateLimit: { limit: 100, remaining: quotaLeft, resetSeconds: 60 } }
+        : { ok: false, status: 429, error: "Daily quota exhausted", rateLimit: { limit: 100, remaining: 0, resetSeconds: 60 } },
+    });
+  assert.equal(r.ok, true);
+  assert.equal(r.total, 5); assert.equal(r.succeeded, 1); assert.equal(r.failed, 4);
+  assert.equal(r.results[0].counts.high, 1);
+  assert.equal(r.results[0].highestSeverity, "high");
+  assert.equal(r.results[0].topFindings[0].title, "High thing", "top findings severity-sorted");
+  assert.equal(r.results[0].reportPath, `/scan/${"a".repeat(24)}`);
+  assert.match(r.results[1].error, /./, "invalid URL fails per-item, no quota burned");
+  assert.match(r.results[2].error, /unreachable/);
+  assert.match(r.results[3].error, /quota/i);
+  assert.match(r.results[4].error, /quota/i, "remainder listed, not dropped");
+  assert.equal(countBySeverity(report("x").findings).total, 2);
+  assert.equal(sevMeets("high", "high"), true);
+  assert.equal(sevMeets("low", "high"), false);
+  assert.equal(sevMeets("critical", "none"), false);
+  assert.equal(summarizeScanResult(report("example.com")).counts.total, 2);
+});
+
+test("3C github action: config, summary table, threshold exit codes", async () => {
+  assert.equal(parseActionConfig([], {}).ok, false);
+  assert.equal(parseActionConfig([], { INPUT_URL: "https://example.com" }).ok, false, "key required");
+  const cfg = parseActionConfig(["--url=https://example.com", "--fail-on=medium"],
+    { INPUT_API_KEY: "bfc_live_x" });
+  assert.equal(cfg.ok, true); assert.equal(cfg.config.failOn, "medium");
+  assert.equal(parseActionConfig([], { INPUT_URL: "u", INPUT_API_KEY: "k", INPUT_FAIL_ON: "banana" }).ok, false);
+
+  const report = {
+    id: "b".repeat(24), persisted: true, target: { host: "example.com" },
+    findings: [
+      { title: "XSS | pipe", severity: "high", confidence: "confirmed" },
+      { title: "Header", severity: "low", confidence: "informational" },
+    ],
+  };
+  assert.equal(evaluateReport(report, "high").failed, true);
+  assert.equal(evaluateReport(report, "critical").failed, false);
+  assert.equal(evaluateReport(report, "none").failed, false);
+  const md = buildSummaryMarkdown(report, { url: "https://example.com", failOn: "high", baseUrl: "https://app.example", failed: true });
+  assert.match(md, /\| high \| 1 \|/);
+  assert.match(md, /XSS \\\| pipe/, "pipes escaped in table");
+  assert.match(md, new RegExp(`/scan/${"b".repeat(24)}`));
+
+  const writes = [];
+  const fetchOk = async (url, init) => {
+    assert.match(url, /\/api\/v1\/scan$/);
+    assert.equal(init.headers.authorization, "Bearer test-key");
+    return { ok: true, status: 200, json: async () => report };
+  };
+  const code = await runAction({
+    env: { INPUT_URL: "https://example.com", INPUT_API_KEY: "test-key", INPUT_FAIL_ON: "high", GITHUB_STEP_SUMMARY: "/tmp/summary.md", GITHUB_OUTPUT: "/tmp/out.txt" },
+    fetchImpl: fetchOk, log: () => {}, logError: () => {},
+    appendFileImpl: async (p, s) => writes.push([p, s]),
+  });
+  assert.equal(code, 1, "threshold met -> exit 1");
+  assert.ok(writes.some(([p, s]) => p === "/tmp/summary.md" && s.includes("BugFinder Creed")));
+  assert.ok(writes.some(([p, s]) => p === "/tmp/out.txt" && s.includes("findings-count=2")));
+  const codeOk = await runAction({
+    env: { INPUT_URL: "https://example.com", INPUT_API_KEY: "test-key", INPUT_FAIL_ON: "critical" },
+    fetchImpl: fetchOk, log: () => {}, logError: () => {},
+  });
+  assert.equal(codeOk, 0);
+  const codeErr = await runAction({
+    env: { INPUT_URL: "https://example.com", INPUT_API_KEY: "bad" },
+    fetchImpl: async () => ({ ok: false, status: 401, json: async () => ({ error: "Missing or invalid API key" }) }),
+    log: () => {}, logError: () => {},
+  });
+  assert.equal(codeErr, 2, "API error -> exit 2");
+  // action.yml wires inputs through env, never shell interpolation.
+  const yml = readFileSync(new URL("../action/action.yml", import.meta.url), "utf8");
+  assert.match(yml, /using: "composite"/);
+  assert.match(yml, /INPUT_API_KEY: \$\{\{ inputs\.api-key \}\}/);
+  const wf = readFileSync(new URL("../.github/workflows/example-scan.yml", import.meta.url), "utf8");
+  assert.match(wf, /workflow_dispatch/);
+  assert.ok(!/^\s*push:/m.test(wf), "example workflow never auto-runs");
+});
+
+test("3C cli: arg parsing, mock-fetch scan, exit codes, tier2 note", async () => {
+  assert.equal(parseCliArgs([]).command, "help");
+  assert.equal(parseCliArgs(["version"]).command, "version");
+  assert.equal(parseCliArgs(["bogus"]).ok, false);
+  const parsed = parseCliArgs(["scan", "example.com", "--json", "--fail-on=high"], { BFC_API_KEY: "k" });
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.url, "https://example.com", "bare domain upgraded to https");
+  assert.equal(parsed.json, true); assert.equal(parsed.failOn, "high");
+  assert.equal(parseCliArgs(["scan", "https://example.com", "--fail-on=banana"]).ok, false);
+
+  const report = {
+    id: "c".repeat(24), persisted: true, target: { host: "example.com" },
+    findings: [{ title: "High thing", severity: "high", confidence: "confirmed" }],
+  };
+  const fetchOk = async (url, init) => {
+    assert.match(url, /\/api\/v1\/scan$/);
+    assert.equal(JSON.parse(init.body).url, "https://example.com");
+    return { ok: true, status: 200, json: async () => report };
+  };
+  let out = "", err = "";
+  const io = { stdout: (s) => { out += s + "\n"; }, stderr: (s) => { err += s + "\n"; } };
+  assert.equal(await runCli({ argv: ["scan", "example.com", "--fail-on", "high"], env: { BFC_API_KEY: "k" }, fetchImpl: fetchOk, ...io }), 1);
+  assert.match(out, /High thing/);
+  out = ""; err = "";
+  assert.equal(await runCli({ argv: ["scan", "example.com", "--json"], env: { BFC_API_KEY: "k" }, fetchImpl: fetchOk, ...io }), 0);
+  assert.equal(JSON.parse(out).id, report.id);
+  // Missing key: exit 2, tier2 explains verified-host + runner path.
+  err = "";
+  assert.equal(await runCli({ argv: ["tier2", "https://example.com"], env: {}, fetchImpl: fetchOk, ...io }), 2);
+  assert.match(err, /runner\/run\.mjs/);
+  assert.match(err, /ownership-verified/);
+  // API denial surfaces reasons (scope gate).
+  err = "";
+  const fetchDenied = async () => ({ ok: false, status: 403, json: async () => ({ error: "Tier 2 denied by scope gate.", reasons: ["host not verified"] }) });
+  assert.equal(await runCli({ argv: ["tier2", "https://example.com"], env: { BFC_API_KEY: "k" }, fetchImpl: fetchDenied, ...io }), 2);
+  assert.match(err, /host not verified/);
+  assert.match(formatSummary(report, { baseUrl: "https://app.example", tier: "Tier 1" }), /\/scan\//);
+  assert.ok(CLI_VERSION);
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.equal(pkg.bin["bugfinder-creed"], "cli/bugfinder-creed.mjs");
+  assert.equal(pkg.private, true, "not published yet — Adventurer flips this");
+});

@@ -1,0 +1,43 @@
+name: "BugFinder Creed Scan"
+description: "Tier 1 passive security scan via the BugFinder Creed developer API; fails the job when findings meet the severity threshold."
+author: "Adventureronline"
+inputs:
+  url:
+    description: "URL to scan (Tier 1 passive; any public URL)"
+    required: true
+  api-key:
+    description: "BugFinder Creed API key (bfc_live_…). Create one at /developers and store it as a repository secret."
+    required: true
+  fail-on:
+    description: "Fail the job when a finding is at or above this severity: critical, high, medium, low, info, or none"
+    required: false
+    default: "high"
+  base-url:
+    description: "BugFinder Creed deployment origin"
+    required: false
+    default: "https://bugfinder-creed.vercel.app"
+outputs:
+  scan-id:
+    description: "Persisted scan id (empty if the report was not persisted)"
+    value: ${{ steps.scan.outputs.scan-id }}
+  findings-count:
+    description: "Total findings in the report"
+    value: ${{ steps.scan.outputs.findings-count }}
+  highest-severity:
+    description: "Highest finding severity, or none"
+    value: ${{ steps.scan.outputs.highest-severity }}
+  report-url:
+    description: "Private-by-link report URL (empty if not persisted)"
+    value: ${{ steps.scan.outputs.report-url }}
+runs:
+  using: "composite"
+  steps:
+    - id: scan
+      shell: bash
+      # Inputs pass through the environment, never shell interpolation.
+      env:
+        INPUT_URL: ${{ inputs.url }}
+        INPUT_API_KEY: ${{ inputs.api-key }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_BASE_URL: ${{ inputs.base-url }}
+      run: node "${{ github.action_path }}/run.mjs"

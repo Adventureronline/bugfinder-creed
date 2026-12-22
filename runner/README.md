@@ -218,3 +218,15 @@ clean report means "no findings from these checks", never "secure".
   destructive — then report through the program's own channel.
 - Never point this at a program whose brief bans automated tools, even
   if the target is listed in scope.
+
+## Related: developer API, Action, CLI (Phase 3C)
+
+For hosted Tier 1 scans and verified-host Tier 2 from your own tooling,
+see the developer platform: API keys + v1 API + OpenAPI spec at
+`/developers` on the deployment, batch mode at `/batch`, a composite
+GitHub Action in `action/`, and the CLI in `cli/bugfinder-creed.mjs`
+(`scan`/`tier2` commands, `BFC_API_KEY` env auth). None of those change
+this runner's role: bug-bounty program-scope active testing still runs
+only here, from the hunter's own machine, behind the automation and
+attestation gates above — the hosted API never scans third-party bounty
+targets, and an API key never widens Tier 2 scope.
