@@ -22,10 +22,20 @@ export default function Overview({ params }) {
         <tr><td>Redirect chain</td><td className="mono">{scan.target.redirectChain.map((r) => `${r.status} ${r.url}`).join(" → ")}</td></tr>
         <tr><td>Technology (evidence-based)</td><td>{scan.profile.tech.length ? scan.profile.tech.map((t) => `${t.name} (${t.evidence})`).join("; ") : "none fingerprinted"}</td></tr>
         <tr><td>JS libraries</td><td>{scan.profile.libraries.length ? scan.profile.libraries.map((l) => `${l.package}@${l.version}`).join(", ") : "no versioned libraries detected"}</td></tr>
-        <tr><td>TLS</td><td>{scan.profile.tls ? `${scan.profile.tls.protocol || "?"} · issuer ${scan.profile.tls.issuer || "?"} · expires in ${scan.profile.tls.daysToExpiry} days · valid: ${String(scan.profile.tls.authorized)}` : "n/a"}</td></tr>
+        <tr><td>TLS</td><td>{scan.profile.tls ? `${scan.profile.tls.protocol || "?"} · issuer ${scan.profile.tls.issuer || "?"} · subject ${scan.profile.tls.subject || "?"} · valid ${scan.profile.tls.validFrom || "?"} → ${scan.profile.tls.validTo || "?"} (${scan.profile.tls.daysToExpiry} days) · authorized: ${String(scan.profile.tls.authorized)}${scan.profile.tls.sans?.length ? ` · SANs: ${scan.profile.tls.sans.join(", ")}` : ""}` : "n/a"}</td></tr>
         <tr><td>Domain</td><td>{scan.profile.domain ? `registered ${scan.profile.domain.registered || "?"} (${scan.profile.domain.ageDays ?? "?"} days) · expires ${scan.profile.domain.expires || "?"} · registrar ${scan.profile.domain.registrar || "?"}` : "RDAP unavailable"}</td></tr>
-        <tr><td>security.txt</td><td>{scan.profile.securityTxt ? "present" : "not found"}</td></tr>
+        <tr><td>security.txt</td><td>{scan.profile.securityTxt ? (typeof scan.profile.securityTxt === "object" ? `Contact: ${scan.profile.securityTxt.contact.join(", ")}${scan.profile.securityTxt.expires ? ` · Expires: ${scan.profile.securityTxt.expires}` : ""}${scan.profile.securityTxt.policy ? ` · Policy: ${scan.profile.securityTxt.policy}` : ""}` : "present") : "not found"}</td></tr>
       </tbody></table></div>
+    {scan.profile.dns && <div className="card"><h3>DNS records observed</h3>
+      <table><tbody>
+        {[["A", scan.profile.dns.a], ["AAAA", scan.profile.dns.aaaa], ["NS", scan.profile.dns.ns], ["MX", scan.profile.dns.mx], ["TXT", scan.profile.dns.txt], ["DMARC", scan.profile.dns.dmarcRecords], ["CAA", scan.profile.dns.caa]].map(([label, vals]) => (
+          <tr key={label}><td>{label}</td><td className="mono">{vals?.length ? vals.join(" · ") : "— none returned"}</td></tr>))}
+      </tbody></table>
+      <p className="muted small">Via Cloudflare DNS-over-HTTPS at scan time. SPF/DMARC/CAA posture is assessed in Findings / clean checks.</p></div>}
+    {scan.profile.headers?.length > 0 && <div className="card"><h3>Security-relevant response headers ({scan.profile.headers.length})</h3>
+      <table><tbody>{scan.profile.headers.map((h) => <tr key={h.name}><td className="mono">{h.name}</td><td className="mono">{h.value}</td></tr>)}</tbody></table></div>}
+    {scan.profile.cookies?.length > 0 && <div className="card"><h3>Cookies set ({scan.profile.cookies.length})</h3>
+      <table><tbody>{scan.profile.cookies.map((c, i) => <tr key={i}><td className="mono">{c.name}</td><td className="mono">value {c.valueLength} chars (masked) · Secure: {String(c.secure)} · HttpOnly: {String(c.httpOnly)} · SameSite: {c.sameSite || "—"}{c.domain ? ` · Domain: ${c.domain}` : ""}{c.path ? ` · Path: ${c.path}` : ""}{c.maxAge ? ` · Max-Age: ${c.maxAge}` : ""}</td></tr>)}</tbody></table></div>}
     <div className="card"><h3>Coverage — what this scan did not do</h3><ul>{scan.coverage.map((x, i) => <li key={i}>{x}</li>)}</ul></div>
     <div className="card"><h3>Checks that ran clean ({scan.negatives.length})</h3>
       <ul>{scan.negatives.map((n, i) => <li key={i}><span className="ok">✓</span> {n}</li>)}</ul></div>

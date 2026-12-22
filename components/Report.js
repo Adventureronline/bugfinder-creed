@@ -48,6 +48,9 @@ export function toMarkdown(scan) {
     `- Target: ${scan.target.finalUrl}`, `- Scan: ${scan.id} · ${scan.startedAt} · ruleset ${scan.rulesetVersion}`,
     `- Requests to target: ${scan.requestsUsed}/${scan.requestBudget}`, ``, `## Coverage`, ...scan.coverage.map((c) => `- ${c}`), ``, `## Findings`];
   for (const f of scan.findings) lines.push(``, `### ${f.id} ${f.title}`, `- Severity: ${f.severity} · Confidence: ${f.confidence} · ${f.cwe} · bounty: ${f.bountyEligibility}`, `- Evidence: ${f.evidence}`, `- Impact: ${f.impact}`, `- Remediation: ${f.remediation}`);
+  if (scan.profile?.tech?.length) lines.push(``, `## Technology fingerprint`, ...scan.profile.tech.map((t) => `- ${t.name} — ${t.evidence}`));
+  if (scan.profile?.dns) { const d = scan.profile.dns; lines.push(``, `## DNS observed`, `- A: ${d.a.join(", ") || "—"}`, `- AAAA: ${d.aaaa.join(", ") || "—"}`, `- NS: ${d.ns.join(", ") || "—"}`, `- MX: ${d.mx.join(", ") || "—"}`, `- SPF: ${d.spf || "—"}`, `- DMARC: ${d.dmarc || "—"}`, `- CAA: ${d.caa.join("; ") || "—"}`); }
+  if (scan.surface) lines.push(``, `## Attack surface (observed, not probed)`, `- Subdomains (CT${scan.surface.subdomainSource ? ` via ${scan.surface.subdomainSource}` : ""}): ${scan.surface.subdomains.length}`, `- API-like endpoints: ${scan.surface.endpoints.join(", ") || "none observed"}`, `- Resource hosts: ${(scan.surface.externalHosts || []).map((h) => `${h.host} (${h.kind}×${h.count})`).join(", ") || "—"}`, `- Internal path samples: ${(scan.surface.internalPaths || []).join(", ") || "—"}`);
   lines.push(``, `## Checks that ran clean`, ...scan.negatives.map((n) => `- ${n}`));
   return lines.join("\n");
 }

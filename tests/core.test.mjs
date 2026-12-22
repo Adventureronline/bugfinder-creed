@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { validateTargetUrl, isPrivateIp, registrableDomain } from "../lib/policy.js";
-import { checkHeaders, checkCookies, checkCors, checkSecrets, fingerprint, detectJsLibraries } from "../lib/checks.js";
+import { checkHeaders, checkCookies, checkCors, checkSecrets, fingerprint, detectJsLibraries, extractSurface, parseCsp, headerInventory, cookieInventory, dnsInventory, parseSecurityTxt } from "../lib/checks.js";
 
 const H = (obj) => new Headers(obj);
 
@@ -98,4 +98,119 @@ test("body reader caps at the byte budget instead of downloading all", async () 
   const small = await readBodyCapped(new Response("hello"), 2_000_000);
   assert.equal(small.buf.toString(), "hello");
   assert.equal(small.truncated, false);
+});
+
+const GOOGLE_KEY = "AIza" + "A".repeat(35);
+
+test("secrets: YouTube Innertube client key downgraded to informational", () => {
+  const body = `ytcfg.set({"INNERTUBE_API_KEY":"${GOOGLE_KEY}","INNERTUBE_CONTEXT":{}}); var k="${GOOGLE_KEY}";`;
+  const { findings } = checkSecrets(body, "https://www.youtube.com/");
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].checkId, "secret.google-client-key");
+  assert.equal(findings[0].severity, "info");
+  assert.equal(findings[0].confidence, "informational");
+  assert.ok(findings[0].evidence.includes("INNERTUBE_API_KEY"));
+  assert.ok(!findings[0].evidence.includes(GOOGLE_KEY));
+  assert.ok(!/revoke/i.test(findings[0].remediation.split(".")[0]));
+});
+
+test("secrets: repeated Google key without context is client-key informational; secret context stays high", () => {
+  const repeated = checkSecrets(Array(5).fill(`"${GOOGLE_KEY}"`).join(","), "https://example.com");
+  assert.equal(repeated.findings[0].severity, "info");
+  const secretCtx = checkSecrets(`{"server_secret_key":"${GOOGLE_KEY}"}`, "https://example.com");
+  assert.equal(secretCtx.findings[0].severity, "high");
+  const single = checkSecrets(`"${GOOGLE_KEY}"`, "https://example.com");
+  assert.equal(single.findings[0].severity, "high");
+});
+
+test("secrets: genuinely dangerous patterns stay high", () => {
+  const body = `-----BEGIN PRIVATE KEY----- sk_live_${"a".repeat(24)} ghp_${"b".repeat(36)} aws_secret_access_key = "${"c".repeat(40)}"`;
+  const { findings } = checkSecrets(body, "https://example.com");
+  assert.ok(findings.length >= 4);
+  assert.ok(findings.every((f) => f.severity === "high" && f.confidence === "probable"));
+});
+
+test("CSP: nonce + strict-dynamic makes unsafe-inline informational, unsafe-eval separate low", () => {
+  const csp = "script-src 'unsafe-inline' 'unsafe-eval' 'nonce-abc123' 'strict-dynamic' https:; object-src 'none'; require-trusted-types-for 'script'";
+  const { findings, negatives } = checkHeaders(H({ "content-security-policy": csp }), "https://www.youtube.com/", true);
+  const ignored = findings.find((f) => f.checkId === "hdr.csp.unsafe-inline-ignored");
+  assert.ok(ignored && ignored.severity === "info" && ignored.confidence === "informational");
+  assert.ok(!findings.some((f) => f.checkId === "hdr.csp.unsafe-inline"));
+  const evalF = findings.find((f) => f.checkId === "hdr.csp.unsafe-eval");
+  assert.ok(evalF && evalF.severity === "low");
+  assert.ok(negatives.some((n) => n.includes("strict-dynamic") && n.includes("Trusted Types")));
+});
+
+test("CSP: true unsafe-inline (no nonce/hash/strict-dynamic) stays medium probable", () => {
+  const { findings } = checkHeaders(H({ "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline'" }), "https://example.com", true);
+  const f = findings.find((x) => x.checkId === "hdr.csp.unsafe-inline");
+  assert.ok(f && f.severity === "medium" && f.confidence === "probable");
+  assert.deepEqual(parseCsp("script-src 'self' https:; object-src 'none'")["object-src"], ["'none'"]);
+});
+
+test("fingerprint: YouTube/Google stack detected with evidence", () => {
+  const body = `<script>var ytInitialData={}; ytcfg.set({"INNERTUBE_API_KEY":"x"});</script>
+    <script src="https://www.googletagmanager.com/gtm.js?id=GTM-ABC123"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Roboto">
+    <div class="g-recaptcha"></div><script src="https://www.google.com/recaptcha/api.js"></script>`;
+  const tech = fingerprint(H({ server: "gws" }), body);
+  const names = tech.map((t) => t.name);
+  for (const expected of ["YouTube (Innertube)", "Google Web Server (gws)", "Google Tag Manager", "Google Fonts", "reCAPTCHA"])
+    assert.ok(names.includes(expected), expected);
+  assert.ok(tech.every((t) => t.evidence && t.evidence.length > 3));
+});
+
+test("fingerprint: CDN/hosting/framework signatures", () => {
+  const cases = [
+    [H({ "x-amz-cf-id": "abc", via: "1.1 x.cloudfront.net" }), "", "CloudFront"],
+    [H({ server: "AkamaiGHost" }), "", "Akamai"],
+    [H({ "x-served-by": "cache-iad1" }), "", "Fastly"],
+    [H({ "x-vercel-id": "iad1::x" }), "", "Vercel"],
+    [H({ "x-nf-request-id": "x" }), "", "Netlify"],
+    [H({ server: "GitHub.com" }), "", "GitHub Pages"],
+    [H({ server: "Microsoft-IIS/10.0" }), "<input name=__VIEWSTATE>", "ASP.NET"],
+    [H({ "x-powered-by": "Express" }), "", "Express"],
+    [H({}), '<a href="https://static.wixstatic.com/x.js">', "Wix"],
+    [H({}), '<div data-wf-page="1">', "Webflow"],
+  ];
+  for (const [headers, body, expected] of cases)
+    assert.ok(fingerprint(headers, body).map((t) => t.name).includes(expected), expected);
+});
+
+test("surface: youtubei endpoints, external hosts, internal paths, key redaction", () => {
+  const body = `
+    <script src="https://www.youtube.com/s/player/abc/base.js"></script>
+    <script src="https://i.ytimg.com/vi/x/hq.jpg"></script>
+    <img src="https://i.ytimg.com/vi/y/hq.jpg">
+    <script>fetch("/youtubei/v1/search?key=${GOOGLE_KEY}"); axios.post("https://www.youtube.com/youtubei/v1/browse");
+    var u="/api/v1/videos"; var g="/graphql";</script>
+    <a href="/watch?v=abc">w</a><a href="/feed/subscriptions">s</a><a href="/watch?v=def">w2</a>
+    <form action="/results"></form>`;
+  const s = extractSurface(body, "https://www.youtube.com/");
+  assert.ok(s.endpoints.some((e) => e.startsWith("/youtubei/v1/search")), JSON.stringify(s.endpoints));
+  assert.ok(s.endpoints.some((e) => e.includes("/youtubei/v1/browse")));
+  assert.ok(s.endpoints.includes("/api/v1/videos") && s.endpoints.includes("/graphql"));
+  assert.ok(!JSON.stringify(s).includes(GOOGLE_KEY), "key value must be redacted");
+  const ytimg = s.externalHosts.find((h) => h.host === "i.ytimg.com");
+  assert.ok(ytimg && ytimg.kind === "third-party" && ytimg.count === 2);
+  assert.ok(s.internalPaths.includes("/watch") && s.internalPaths.includes("/feed/subscriptions"));
+  assert.equal(s.formCount, 1);
+  assert.deepEqual(s.formActions, ["/results"]);
+});
+
+test("inventories: headers, cookies (masked), DNS shaping, security.txt parsing", () => {
+  const inv = headerInventory(H({ server: "gws", "strict-transport-security": "max-age=31536000", "x-custom": "ignored" }));
+  assert.deepEqual(inv.map((h) => h.name), ["strict-transport-security", "server"]);
+  const cookies = cookieInventory(["SID=supersecretvalue; Domain=.youtube.com; Path=/; Secure; HttpOnly; SameSite=None", "PREF=abc; Path=/"]);
+  assert.equal(cookies[0].name, "SID");
+  assert.equal(cookies[0].valueLength, "supersecretvalue".length);
+  assert.ok(cookies[0].secure && cookies[0].httpOnly && cookies[0].sameSite === "None" && cookies[0].domain === ".youtube.com");
+  assert.ok(!JSON.stringify(cookies).includes("supersecretvalue"));
+  const dns = dnsInventory({ A: ["1.2.3.4", "1.2.3.4"], TXT: ["v=spf1 include:_spf.google.com ~all", "google-site-verification=x"], DMARC: ["v=DMARC1; p=reject;"], CAA: ['0 issue "pki.goog"'], MX: ["10 smtp.google.com."] });
+  assert.deepEqual(dns.a, ["1.2.3.4"]);
+  assert.ok(dns.spf.startsWith("v=spf1") && dns.dmarc.includes("p=reject") && dns.caa.length === 1);
+  const st = parseSecurityTxt("Contact: mailto:security@example.com\nExpires: 2027-01-01T00:00:00.000Z\nPolicy: https://example.com/policy\n");
+  assert.deepEqual(st.contact, ["mailto:security@example.com"]);
+  assert.equal(st.expires, "2027-01-01T00:00:00.000Z");
+  assert.equal(parseSecurityTxt("no fields here"), null);
 });
