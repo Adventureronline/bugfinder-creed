@@ -1,0 +1,8 @@
+{
+ "n": 0,
+ "positives": 0,
+ "negatives": 0,
+ "minLabels": 20,
+ "retrained": false,
+ "verdict": "No adjudicated labels recorded in this deployment snapshot; no retrain claim. Labels accrue via report adjudication buttons; export at GET /api/adjudication, compare with node scripts/retrain-triage.mjs."
+}

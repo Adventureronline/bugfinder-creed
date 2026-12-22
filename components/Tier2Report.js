@@ -2,6 +2,7 @@
 import { FindingCard } from "./Report.js";
 import { GroundedReport, BountyExportButtons } from "./GroundedReport.js";
 import { Phase7Sections, FixVerifyButtons } from "./Phase7Report.js";
+import { ChainSections, AdjudicateButtons } from "./Phase7cReport.js";
 export function Tier2Report({ report }) {
   const s = report.summary || {};
   const planner = report.planner || null;
@@ -44,6 +45,7 @@ export function Tier2Report({ report }) {
           </summary>
           <FindingCard f={f} />
           {report.persisted ? <FixVerifyButtons reportId={report.id} finding={f} /> : null}
+          <AdjudicateButtons report={report} finding={f} />
         </details>))}
     <div className="card"><h3>Checks that ran clean</h3>
       {report.negatives.length
@@ -61,6 +63,7 @@ export function Tier2Report({ report }) {
             {" "}<span className="muted">(requests so far: {t.requestsUsedAfter})</span></li>))}
       </ol></div> : null}
     <Phase7Sections report={report} />
+    <ChainSections report={report} />
     {report.advanced && (report.advanced.idor?.length || report.advanced.graphql ||
       report.advanced.corsDeep || report.advanced.rateLimit || report.advanced.seeds?.supplied ||
       report.advanced.storedXss?.length || report.advanced.domXss?.length ||

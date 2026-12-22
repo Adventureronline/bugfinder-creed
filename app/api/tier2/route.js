@@ -343,6 +343,12 @@ export async function POST(req) {
         ? body.resetTokenSample.slice(0, 512) : undefined,
       authFlow, workflow, race, graphqlDeep, upload, ssti, xxe,
       cache, websocket, audit7b,
+      // Phase 7C semantic plan: schema text capped, plan-only unless execute.
+      semantic: body.semantic && typeof body.semantic === "object" ? {
+        openApi: typeof body.semantic.openApi === "string" ? body.semantic.openApi.slice(0, 200000) : body.semantic.openApi,
+        graphqlSchema: typeof body.semantic.graphqlSchema === "string" ? body.semantic.graphqlSchema.slice(0, 100000) : undefined,
+        execute: body.semantic.execute === true,
+      } : undefined,
     });
     const saved = await saveTier2Scan(report);
     return apiJson({

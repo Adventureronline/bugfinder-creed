@@ -5959,3 +5959,113 @@ test("7B lab route shapes", async () => {
   assert.match(frameSafe.headers.get("content-security-policy"),
     /frame-ancestors 'self'/);
 });
+
+// ---- Phase 7C superior differentiators ----
+import { discoverChains, labChainScenario, buildFindingGraph } from "../lib/chain-discovery.js";
+import { generateSemanticPlan, executeSemanticPlan } from "../lib/semantic-tests.js";
+import { buildOwaspCoverage } from "../lib/owasp-coverage.js";
+import { createAdjudicationService, validateLabel } from "../lib/adjudication.js";
+import { evaluateRetrain } from "../lib/retrain.js";
+
+const F7 = (id, checkId, confidence = "confirmed", url = "https://t.example/x?a=secretvalue") =>
+  ({ id, checkId, title: checkId, severity: "high", confidence, url, evidence: "account evidence" });
+
+test("7C chains: templates, min confidence, never executed, redacted", () => {
+  const findings = [
+    F7("f1", "tier2.open-redirect"), F7("f2", "auth.csrf.state-changing-form", "probable"),
+    F7("f3", "tier2.idor.differential"), F7("f4", "tier2.excessive-data"),
+    F7("f5", "tier2.ssrf.blind", "probable"),
+    F7("f6", "tier2.mass-assignment"), F7("f7", "tier2.authz.vertical"),
+    F7("f8", "tier2.host-header.reset-link"),
+  ];
+  const { chains, graph } = discoverChains(findings,
+    { internalRoutes: ["/internal/metrics"], resetRoute: true });
+  const ids = chains.map((c) => c.template);
+  for (const id of ["redirect-csrf-phishing", "idor-excessive-data-pii",
+    "ssrf-internal-route", "mass-assignment-privilege", "host-header-reset-ato"])
+    assert.ok(ids.includes(id), id);
+  const redir = chains.find((c) => c.template === "redirect-csrf-phishing");
+  assert.equal(redir.confidence, "probable"); // weakest step
+  assert.equal(redir.proofStatus, "probable");
+  assert.ok(chains.every((c) => c.proofStatus !== "executed-in-lab"));
+  assert.ok(!JSON.stringify(chains).includes("secretvalue")); // param values redacted
+  assert.ok(redir.steps.every((s) => s.citation.includes(s.findingId)));
+  assert.ok(graph.nodes > 0 && graph.edges > 0);
+  // No internal-route observation -> no SSRF chain.
+  assert.ok(!discoverChains(findings, {}).chains.some((c) => c.template === "ssrf-internal-route"));
+  // Lab scenario: executed-in-lab only where labelled.
+  const lab = labChainScenario();
+  assert.equal(lab.chains.find((c) => c.template === "xss-session-cookie").proofStatus, "executed-in-lab");
+  assert.equal(lab.chains.find((c) => c.template === "cache-poison-stored-xss").proofStatus, "probable");
+});
+
+test("7C semantic plan: OpenAPI + GraphQL fields, plan-only gates", async () => {
+  const plan = generateSemanticPlan({
+    openApi: { paths: { "/users/{user_id}": { get: { parameters: [{ name: "user_id", in: "path", schema: { type: "integer" } }] },
+      patch: { requestBody: { content: { "application/json": { schema: { type: "object",
+        properties: { is_admin: { type: "boolean" }, price: { type: "number" }, nickname: { type: "string" } } } } } } } },
+      "/hooks": { post: { requestBody: { content: { "application/json": { schema: { type: "object",
+        properties: { callback: { type: "string" }, file: { type: "string" }, email: { type: "string" } } } } } } } } } },
+    graphqlSchema: "type Mutation { updateProfile(role: String, avatar_url: String): User }\ninput Filter { owner_id: ID }",
+  });
+  const cats = plan.tests.map((t) => t.category);
+  for (const c of ["idor", "mass-assignment", "price-tamper", "ssrf-canary", "path-traversal", "password-reset"])
+    assert.ok(cats.includes(c), c);
+  assert.ok(plan.tests.every((t) => t.rationale.includes(t.field)));
+  let calls = 0;
+  const off = await executeSemanticPlan(plan, { execute: false, executors: { idor: async () => { calls++; return "x"; } } });
+  assert.equal(calls, 0); assert.equal(off.executed, 0);
+  const on = await executeSemanticPlan(plan, { execute: true, executors: { idor: async () => { calls++; return "clean"; } } });
+  assert.ok(on.executed >= 1);
+  assert.ok(on.results.some((r) => r.status === "plan-only"));
+});
+
+test("7C adjudication: auth paths, storage, export, validation", async () => {
+  assert.equal(validateLabel({ kind: "tier2", reportId: "a".repeat(24), findingId: "f", label: "downgraded" }).ok, false);
+  const rows = [];
+  const store = { upsert: async (r) => rows.push(r), list: async () => rows,
+    count: async () => rows.length };
+  const report = { findings: [F7("f1", "tier2.xss.reflected")] };
+  const svc = createAdjudicationService({ store, getReport: async () => report,
+    workspaces: { getWorkspace: async () => ({ ok: true, me: { role: "viewer", id: "m1" },
+      items: [{ kind: "tier2", refId: "a".repeat(24) }] }) } });
+  const base = { kind: "tier2", reportId: "a".repeat(24), findingId: "f1", label: "confirmed" };
+  assert.equal((await svc.labelFinding(base)).status, 403); // no auth
+  assert.equal((await svc.labelFinding({ ...base, workspaceId: "b".repeat(24), workspaceToken: "x" })).status, 403); // viewer
+  const ok = await svc.labelFinding({ ...base, reportToken: "a".repeat(24) });
+  assert.equal(ok.ok, true); assert.equal(ok.retrainReady, false);
+  assert.equal((await svc.labelFinding({ ...base, findingId: "nope", reportToken: "a".repeat(24) })).status, 404);
+  const exp = await svc.exportDataset();
+  assert.equal(exp.dataset.n, 1);
+  assert.ok(Array.isArray(exp.dataset.labels[0].snapshot.features));
+  assert.ok(!JSON.stringify(exp.dataset).includes("secretvalue"));
+});
+
+test("7C retrain: n<20 no claim; n>=20 held-out comparison", () => {
+  const mk = (i, y) => ({ reportId: "a".repeat(24), findingId: `f${i}`,
+    label: y ? "confirmed" : "rejected",
+    snapshot: { checkId: "tier2.xss.reflected", severity: y ? "high" : "low",
+      confidence: y ? "confirmed" : "candidate", evidence: y ? "unescaped reflection proof" : "maybe",
+      url: "https://t.example/x?q=1" } });
+  const small = evaluateRetrain({ labels: [mk(1, 1), mk(2, 0)] });
+  assert.equal(small.retrained, false); assert.match(small.verdict, /no retrain/);
+  const labels = Array.from({ length: 60 }, (_, i) => mk(i, i % 2));
+  const r = evaluateRetrain({ labels });
+  assert.equal(r.n, 60);
+  if (r.retrained) {
+    assert.ok(r.heldOutN >= 5 && r.after && "precision" in r.after);
+    assert.match(r.verdict, /precision|claim/);
+  } else assert.match(r.verdict, /no retrain|meaningless|too small/);
+  const single = evaluateRetrain({ labels: Array.from({ length: 30 }, (_, i) => mk(i, 1)) });
+  assert.equal(single.retrained, false);
+});
+
+test("7C OWASP accounting: tested vs not-tested with why", () => {
+  const cov = buildOwaspCoverage({ findings: [F7("f1", "tier2.idor.differential")] });
+  assert.equal(cov.top10.length, 10); assert.equal(cov.apiTop10.length, 10);
+  assert.equal(cov.top10[0].status, "tested");
+  assert.equal(cov.apiTop10[0].status, "tested");
+  assert.equal(cov.top10[8].status, "not-tested"); // A09 logging unobservable
+  assert.ok(cov.top10.every((r) => r.why.length > 10));
+  assert.equal(cov.historicalPrecision.value, null); // placeholder, not claimed
+});
