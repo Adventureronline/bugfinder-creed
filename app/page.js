@@ -49,7 +49,7 @@ export default function Home() {
     <h2>The three tiers</h2>
     <div className="grid">
       <div className="card"><h3>Tier 1 — any URL (live)</h3><p className="muted">Single fetch + redirects, header/cookie/CSP/CORS analysis, TLS, DNS SPF/DMARC/CAA, RDAP, CT subdomains, fingerprint, JS library versions, masked secret patterns, security.txt.</p></div>
-      <div className="card"><h3>Tier 2 — verified owners (next)</h3><p className="muted">Crawl, parameter discovery, reflected-XSS canary, SQLi differential, exposed-file checks, curated Nuclei subset — only after DNS-TXT/file ownership verification, with request/response proof.</p></div>
+      <div className="card"><h3>Tier 2 — verified owners (gate live)</h3><p className="muted">Ownership verification (DNS TXT / well-known file) and the deny-by-default scope engine are live at <a href="/verify">/verify</a>. Active checks — crawl, parameter discovery, reflected-XSS canary, SQLi differential, exposed-file checks, curated Nuclei subset — land next, only behind that gate, with request/response proof.</p></div>
       <div className="card"><h3>Tier 3 — never</h3><p className="muted">Brute force, DoS, RCE exploitation, database dumping, account bypass. Absent from the codebase, not hidden behind a flag.</p></div>
     </div>
   </div>);

@@ -9,7 +9,8 @@ export default function Method() {
       <p className="muted">Confidence is derived by code. No AI creates, upgrades or deletes findings; this slice contains no AI at all. AI triage/reporting arrives only with labelled evaluation data.</p></div>
     <div className="card"><h3>Safety &amp; scope</h3><ul>
       <li>SSRF-hardened egress: http/https only, ports 80/443, embedded credentials rejected, private/loopback/link-local/metadata IPs blocked (including encoded and IPv4-mapped forms), every resolved address and redirect hop validated, 2 MB / 10 s caps, identifying User-Agent.</li>
-      <li>No exposed-file probing, crawling, parameter testing or authenticated access in Tier 1 — those are Tier 2 and will require ownership verification (DNS TXT / well-known file).</li>
+      <li>No exposed-file probing, crawling, parameter testing or authenticated access in Tier 1 — those are Tier 2 and require ownership verification (DNS TXT at <span className="mono">_bugfinder-creed.&lt;host&gt;</span> or <span className="mono">/.well-known/bugfinder-creed.txt</span>), live at <a href="/verify">/verify</a>. Verification is per exact host, expires after 30 days, and is revocable with the token (stored only as a hash). It proves control, not legal authorization to test third-party services the host uses.</li>
+      <li>Scope engine (slice 3): deny-by-default. Tier 2 is allowed only for an exact verified, unexpired host over http/https on ports 80/443, never for sensitive TLDs (.gov, .mil, .gov.in, .nic.in, .edu), private/reserved addresses, or denylisted state-changing paths (/logout, /delete, …). Every start/check/verify/revoke and scope decision is audit-logged without tokens or query strings.</li>
       <li>Brute force, DoS, RCE exploitation, database dumping and account bypass are never implemented.</li>
       <li>Discovered subdomains are listed, never scanned. Discovery is not authorization.</li>
       <li>Rate limit: 10 scans/hour/IP.</li>

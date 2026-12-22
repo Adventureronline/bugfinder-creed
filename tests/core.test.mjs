@@ -5,6 +5,8 @@ import { checkHeaders, checkCookies, checkCors, checkSecrets, fingerprint, detec
 import { diffFindings, buildScanDiff } from "../lib/diff.js";
 import { toSarif } from "../lib/sarif.js";
 import { isValidScanId } from "../lib/store.js";
+import { decideScope, validateVerifyHost, isSensitiveHost } from "../lib/scope.js";
+import { generateToken, hashToken, tokenMatchesHash, extractTokenCandidates, effectiveStatus, pendingExpiresAt, verifiedExpiresAt, PENDING_TTL_MS, VERIFIED_TTL_MS } from "../lib/verify.js";
 
 const H = (obj) => new Headers(obj);
 
@@ -387,4 +389,104 @@ test("scan id validation: new 24-hex and old 8-hex accepted, junk rejected", () 
   assert.equal(isValidScanId("8f1d80b5"), true);
   for (const bad of ["", "xyz", "../etc/passwd", "ABCDEF0123456789ABCDEF01", "a".repeat(65), null, undefined, 42])
     assert.equal(isValidScanId(bad), false, String(bad));
+});
+
+// ---- slice 3: ownership verification + scope gate ----
+const NOW = Date.parse("2026-12-22T00:00:00Z");
+const VERIFIED = { host: "example.com", status: "verified", expiresAt: new Date(NOW + VERIFIED_TTL_MS).toISOString() };
+
+test("scope: verified exact host allowed", () => {
+  const d = decideScope("https://example.com/app/page", VERIFIED, NOW);
+  assert.equal(d.allowed, true);
+  assert.equal(d.host, "example.com");
+});
+
+test("scope: unverified / pending / revoked denied with reasons", () => {
+  assert.equal(decideScope("https://example.com/", null, NOW).allowed, false);
+  const pending = decideScope("https://example.com/", { ...VERIFIED, status: "pending" }, NOW);
+  assert.equal(pending.allowed, false);
+  assert.ok(pending.reasons.some((r) => r.includes("not verified")));
+  const revoked = decideScope("https://example.com/", { ...VERIFIED, status: "revoked" }, NOW);
+  assert.equal(revoked.allowed, false);
+  assert.ok(revoked.reasons.some((r) => r.includes("revoked")));
+});
+
+test("scope: expired verification denied", () => {
+  const d = decideScope("https://example.com/", { ...VERIFIED, expiresAt: new Date(NOW - 1000).toISOString() }, NOW);
+  assert.equal(d.allowed, false);
+  assert.ok(d.reasons.some((r) => r.includes("expired")));
+});
+
+test("scope: subdomain and parent mismatch denied (exact host only)", () => {
+  for (const url of ["https://sub.example.com/", "https://www.example.com/"]) {
+    const d = decideScope(url, VERIFIED, NOW);
+    assert.equal(d.allowed, false, url);
+    assert.ok(d.reasons.some((r) => r.includes("exact host")), url);
+  }
+  const parent = decideScope("https://example.com/", { ...VERIFIED, host: "sub.example.com" }, NOW);
+  assert.equal(parent.allowed, false);
+});
+
+test("scope: sensitive TLDs denied even when verified", () => {
+  for (const host of ["agency.gov", "base.mil", "dept.gov.in", "registry.nic.in", "uni.edu"]) {
+    assert.equal(isSensitiveHost(host), true, host);
+    const d = decideScope(`https://${host}/`, { host, status: "verified", expiresAt: VERIFIED.expiresAt }, NOW);
+    assert.equal(d.allowed, false, host);
+    assert.ok(d.reasons.some((r) => r.includes("Sensitive TLD")), host);
+  }
+  assert.equal(isSensitiveHost("example.com"), false);
+  assert.equal(isSensitiveHost("gov.example.com"), false);
+});
+
+test("scope: private IP, bad scheme, bad port, credentials denied", () => {
+  assert.equal(decideScope("https://127.0.0.1/", VERIFIED, NOW).allowed, false);
+  assert.equal(decideScope("https://169.254.169.254/latest/meta-data", VERIFIED, NOW).allowed, false);
+  assert.equal(decideScope("ftp://example.com/", VERIFIED, NOW).allowed, false);
+  assert.equal(decideScope("https://example.com:8080/", VERIFIED, NOW).allowed, false);
+  assert.equal(decideScope("https://user:pass@example.com/", VERIFIED, NOW).allowed, false);
+  assert.equal(decideScope("not a url at all ::", VERIFIED, NOW).allowed, false);
+});
+
+test("scope: denylisted state-changing paths denied on verified host", () => {
+  for (const p of ["/logout", "/account/sign-out", "/admin/delete", "/items/42/delete/confirm", "/destroy"]) {
+    const d = decideScope(`https://example.com${p}`, VERIFIED, NOW);
+    assert.equal(d.allowed, false, p);
+    assert.ok(d.reasons.some((r) => r.includes("denylisted")), p);
+  }
+  assert.equal(decideScope("https://example.com/deleted-items", VERIFIED, NOW).allowed, true);
+});
+
+test("verify host validation: bare public hostname only", () => {
+  assert.deepEqual(validateVerifyHost("Example.COM."), { ok: true, host: "example.com" });
+  assert.equal(validateVerifyHost("sub.example.co.uk").ok, true);
+  for (const bad of ["https://example.com", "example.com/path", "example.com:443", "user@example.com",
+                     "127.0.0.1", "8.8.8.8", "localhost", "foo.local", "example", "-bad.com",
+                     "bad..com", "exa mple.com", "", null, "agency.gov", "uni.edu", "dept.gov.in"])
+    assert.equal(validateVerifyHost(bad).ok, false, String(bad));
+});
+
+test("verify token: 48 hex, hashed at rest, constant-time match, extraction", () => {
+  const token = generateToken();
+  assert.match(token, /^[a-f0-9]{48}$/);
+  assert.notEqual(generateToken(), token);
+  const hash = hashToken(token);
+  assert.match(hash, /^[a-f0-9]{64}$/);
+  assert.ok(!hash.includes(token));
+  assert.equal(tokenMatchesHash(token, hash), true);
+  assert.equal(tokenMatchesHash(generateToken(), hash), false);
+  assert.equal(tokenMatchesHash(token, "zz"), false);
+  assert.deepEqual(extractTokenCandidates(`line\nbfc-verify=${token}\nother`), [token]);
+  assert.deepEqual(extractTokenCandidates("nothing here"), []);
+});
+
+test("verify expiry: pending 24h, verified 30d, effective status flips", () => {
+  assert.equal(pendingExpiresAt(NOW).getTime() - NOW, PENDING_TTL_MS);
+  assert.equal(verifiedExpiresAt(NOW).getTime() - NOW, VERIFIED_TTL_MS);
+  const pending = { status: "pending", expires_at: pendingExpiresAt(NOW).toISOString() };
+  assert.equal(effectiveStatus(pending, NOW), "pending");
+  assert.equal(effectiveStatus(pending, NOW + PENDING_TTL_MS + 1), "expired");
+  const verified = { status: "verified", expires_at: verifiedExpiresAt(NOW).toISOString() };
+  assert.equal(effectiveStatus(verified, NOW + VERIFIED_TTL_MS - 1), "verified");
+  assert.equal(effectiveStatus(verified, NOW + VERIFIED_TTL_MS + 1), "expired");
+  assert.equal(effectiveStatus({ status: "revoked", expires_at: verified.expires_at }, NOW), "revoked");
 });
