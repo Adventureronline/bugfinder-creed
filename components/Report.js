@@ -38,6 +38,11 @@ export function FindingCard({ f }) {
     {f.references?.length > 0 && <p className="small">{f.references.map((r) => <span key={r}><a href={r} target="_blank" rel="noreferrer">{r}</a>{" "}</span>)}</p>}
   </div>);
 }
+// Display truncation always ends with "…" — never a silent mid-string cut.
+export function truncateText(value, max = 240) {
+  const s = String(value ?? "");
+  return s.length > max ? `${s.slice(0, max)}…` : s;
+}
 export function download(name, text, type) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
@@ -50,7 +55,7 @@ export function toMarkdown(scan) {
   for (const f of scan.findings) lines.push(``, `### ${f.id} ${f.title}`, `- Severity: ${f.severity} · Confidence: ${f.confidence} · ${f.cwe} · bounty: ${f.bountyEligibility}`, `- Evidence: ${f.evidence}`, `- Impact: ${f.impact}`, `- Remediation: ${f.remediation}`);
   if (scan.profile?.tech?.length) lines.push(``, `## Technology fingerprint`, ...scan.profile.tech.map((t) => `- ${t.name} — ${t.evidence}`));
   if (scan.profile?.dns) { const d = scan.profile.dns; lines.push(``, `## DNS observed`, `- A: ${d.a.join(", ") || "—"}`, `- AAAA: ${d.aaaa.join(", ") || "—"}`, `- NS: ${d.ns.join(", ") || "—"}`, `- MX: ${d.mx.join(", ") || "—"}`, `- SPF: ${d.spf || "—"}`, `- DMARC: ${d.dmarc || "—"}`, `- CAA: ${d.caa.join("; ") || "—"}`); }
-  if (scan.surface) lines.push(``, `## Attack surface (observed, not probed)`, `- Subdomains (CT${scan.surface.subdomainSource ? ` via ${scan.surface.subdomainSource}` : ""}): ${scan.surface.subdomains.length}`, `- API-like endpoints: ${scan.surface.endpoints.join(", ") || "none observed"}`, `- Resource hosts: ${(scan.surface.externalHosts || []).map((h) => `${h.host} (${h.kind}×${h.count})`).join(", ") || "—"}`, `- Internal path samples: ${(scan.surface.internalPaths || []).join(", ") || "—"}`);
+  if (scan.surface) { const sf = scan.surface; lines.push(``, `## Attack surface (observed, not probed)`, `- Subdomains (CT${sf.subdomainSource ? ` via ${sf.subdomainSource}` : ""}${sf.subdomainPartial ? ", first page / partial" : ""}): showing ${sf.subdomains.length}${sf.subdomainTotal > sf.subdomains.length ? ` of ${sf.subdomainTotal}` : ""}`, `- API-like endpoints: ${sf.endpoints.join(", ") || "none observed"}`, `- Resource hosts: ${(sf.externalHosts || []).map((h) => `${h.host} (${h.kind}×${h.count})`).join(", ") || "—"}`, `- Internal path samples (showing ${(sf.internalPaths || []).length} of ${sf.internalPathTotal ?? (sf.internalPaths || []).length}): ${(sf.internalPaths || []).join(", ") || "—"}`); }
   lines.push(``, `## Checks that ran clean`, ...scan.negatives.map((n) => `- ${n}`));
   return lines.join("\n");
 }

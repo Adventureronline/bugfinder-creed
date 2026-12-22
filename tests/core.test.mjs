@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { validateTargetUrl, isPrivateIp, registrableDomain } from "../lib/policy.js";
-import { checkHeaders, checkCookies, checkCors, checkSecrets, fingerprint, detectJsLibraries, extractSurface, parseCsp, headerInventory, cookieInventory, dnsInventory, parseSecurityTxt } from "../lib/checks.js";
+import { checkHeaders, checkCookies, checkCors, checkSecrets, fingerprint, detectJsLibraries, extractSurface, parseCsp, cspScriptPolicy, headerInventory, cookieInventory, dnsInventory, parseSecurityTxt, truncate, orderTlsSans, sanMatchesHost, restrictedSensitiveFeatures } from "../lib/checks.js";
 
 const H = (obj) => new Headers(obj);
 
@@ -213,4 +213,106 @@ test("inventories: headers, cookies (masked), DNS shaping, security.txt parsing"
   assert.deepEqual(st.contact, ["mailto:security@example.com"]);
   assert.equal(st.expires, "2027-01-01T00:00:00.000Z");
   assert.equal(parseSecurityTxt("no fields here"), null);
+});
+
+test("TLS SANs: scanned-host matches first, wildcard rules, showing X of Y basis", () => {
+  const sans = ["*.google.com", "google.com", "*.youtube.com", "youtube.com", "www.youtube.com", "a.b.youtube.com"];
+  const ordered = orderTlsSans(sans, "www.youtube.com");
+  assert.equal(ordered[0], "www.youtube.com");
+  assert.equal(ordered[1], "*.youtube.com");
+  assert.deepEqual(ordered.slice(2), ["*.google.com", "google.com", "youtube.com", "a.b.youtube.com"]);
+  assert.equal(sanMatchesHost(sans, "www.youtube.com"), true);
+  assert.equal(sanMatchesHost(["*.youtube.com"], "youtube.com"), false); // wildcard does not cover apex
+  assert.equal(sanMatchesHost(["*.youtube.com"], "a.b.youtube.com"), false); // nor two labels
+  assert.equal(sanMatchesHost(["*.google.com"], "www.youtube.com"), false);
+  assert.equal(orderTlsSans(sans, "youtube.com")[0], "youtube.com");
+});
+
+test("CSP: comma-merged dual policies counted across both headers", () => {
+  // Headers API joins two CSP headers with ", " (YouTube-style).
+  const merged = "require-trusted-types-for 'script'; base-uri 'self'; object-src 'none', script-src 'nonce-abc' 'strict-dynamic' 'unsafe-inline'; report-uri https://csp.withgoogle.com/csp/youtube_main/strict";
+  const pol = cspScriptPolicy(merged);
+  assert.equal(pol.policyCount, 2);
+  assert.equal(pol.directiveCount, 5);
+  assert.deepEqual(Object.keys(pol.directives).sort(), ["base-uri", "object-src", "report-uri", "require-trusted-types-for", "script-src"]);
+  assert.ok(pol.hasNonceOrHash && pol.hasStrictDynamic && pol.trustedTypes);
+  const { findings, negatives } = checkHeaders(H({ "content-security-policy": merged }), "https://www.youtube.com/", true);
+  assert.ok(negatives.some((n) => n.includes("5 directives across 2 policies")), negatives.join(" | "));
+  assert.ok(!findings.some((f) => f.checkId === "hdr.csp.unsafe-inline"));
+  // Single policy unchanged.
+  assert.equal(cspScriptPolicy("default-src 'self'; object-src 'none'").directiveCount, 2);
+  assert.equal(cspScriptPolicy("default-src 'self'; object-src 'none'").policyCount, 1);
+});
+
+test("truncation always ends with ellipsis (header/DNS values)", () => {
+  assert.equal(truncate("short", 240), "short");
+  const caa = '0 issue "pki.goog" ' + "x".repeat(300);
+  const cut = truncate(caa, 160);
+  assert.ok(cut.endsWith("…") && cut.length === 161);
+  const inv = headerInventory(H({ "content-security-policy": "script-src " + "'self' ".repeat(100) }));
+  assert.ok(inv[0].value.endsWith("…") && inv[0].truncated === true);
+  const short = headerInventory(H({ server: "gws" }));
+  assert.equal(short[0].value, "gws");
+  assert.equal(short[0].truncated, false);
+});
+
+test("CT subdomains: apex excluded from list and count", async () => {
+  const { ctSubdomainNames } = await import("../lib/scan.js");
+  const names = ctSubdomainNames(
+    ["youtube.com", "www.youtube.com", "*.music.youtube.com", "music.youtube.com", "evil-youtube.com", "youtube.com.evil.com", "WWW.YouTube.COM."],
+    "youtube.com");
+  assert.deepEqual(names, ["music.youtube.com", "www.youtube.com"]);
+});
+
+test("surface: same registrable domain is same-site, not third-party", () => {
+  const body = `
+    <script src="https://www.youtube.com/s/base.js"></script>
+    <script src="https://m.youtube.com/s/mobile.js"></script>
+    <img src="https://i.ytimg.com/vi/x.jpg">
+    <link href="https://fonts.googleapis.com/css2">`;
+  const s = extractSurface(body, "https://www.youtube.com/");
+  const byHost = Object.fromEntries(s.externalHosts.map((h) => [h.host, h.kind]));
+  assert.equal(byHost["www.youtube.com"], "same-host");
+  assert.equal(byHost["m.youtube.com"], "same-site (first-party)");
+  assert.equal(byHost["i.ytimg.com"], "third-party");
+  assert.equal(byHost["fonts.googleapis.com"], "third-party");
+  // ccSLD registrable domains too.
+  const uk = extractSurface('<script src="https://cdn.example.co.uk/a.js"></script><script src="https://other.co.uk/b.js"></script>', "https://www.example.co.uk/");
+  const ukKinds = Object.fromEntries(uk.externalHosts.map((h) => [h.host, h.kind]));
+  assert.equal(ukKinds["cdn.example.co.uk"], "same-site (first-party)");
+  assert.equal(ukKinds["other.co.uk"], "third-party");
+});
+
+test("surface: static assets are not API endpoints", () => {
+  const body = `<script>
+    fetch("https://payments.youtube.com/payments/v4/js/integrator.js");
+    fetch("/api/v1/checkout.css");
+    fetch("/youtubei/v1/browse");
+    var u = "https://www.youtube.com/api/v1/videos";
+    var v = "/graphql";
+  </script>`;
+  const s = extractSurface(body, "https://www.youtube.com/");
+  assert.ok(!s.endpoints.some((e) => /\.js$|\.css$/.test(e)), JSON.stringify(s.endpoints));
+  assert.ok(!s.endpoints.some((e) => e.includes("integrator")));
+  assert.ok(s.endpoints.includes("/youtubei/v1/browse") && s.endpoints.includes("/graphql"));
+});
+
+test("Permissions-Policy: client-hints-only is not protective; sensitive restrictions named", () => {
+  assert.deepEqual(restrictedSensitiveFeatures("ch-ua-arch=(), ch-ua-model=()"), []);
+  assert.deepEqual(restrictedSensitiveFeatures("camera=(), microphone=(self), geolocation=*, payment=()"), ["camera", "microphone", "payment"]);
+  const hintsOnly = checkHeaders(H({ "permissions-policy": "ch-ua-arch=(), ch-ua-bitness=(), ch-ua-full-version-list=()" }), "https://www.youtube.com/", true);
+  assert.ok(hintsOnly.negatives.some((n) => n.includes("restricts no sensitive features") && n.includes("not counted as a protective header")), hintsOnly.negatives.join(" | "));
+  assert.ok(!hintsOnly.negatives.some((n) => n.startsWith("Permissions-Policy present (")));
+  const protective = checkHeaders(H({ "permissions-policy": "camera=(), microphone=(), geolocation=()" }), "https://example.com", true);
+  assert.ok(protective.negatives.some((n) => n.includes("restricts sensitive features: camera, microphone, geolocation")));
+});
+
+test("surface: internal path total vs shown", () => {
+  const links = Array.from({ length: 55 }, (_, i) => `<a href="/p${i}">x</a>`).join("");
+  const s = extractSurface(links + '<a href="/p0">dup</a>', "https://example.com/");
+  assert.equal(s.internalPathTotal, 55);
+  assert.equal(s.internalPaths.length, 40);
+  const small = extractSurface('<a href="/a">a</a><a href="/b">b</a>', "https://example.com/");
+  assert.equal(small.internalPathTotal, 2);
+  assert.equal(small.internalPaths.length, 2);
 });
