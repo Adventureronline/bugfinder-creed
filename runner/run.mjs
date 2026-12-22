@@ -1,0 +1,291 @@
+#!/usr/bin/env node
+// BugFinder Creed self-hosted bounty runner (slice 8).
+//
+// Runs the same Tier 2 engine/planner/triage/report pipeline as the hosted
+// app, from the hunter's own machine and IP, under a program scope file
+// the hunter wrote from the program brief. This exists because hosted
+// active scanning of third-party bounty targets is the wrong shape:
+// software cannot confirm a program authorizes automated scanning, and
+// several programs prohibit it outright despite wide in-scope lists.
+//
+// Hard gates, in order, before any target request:
+//   1. Program scope file must validate.
+//   2. automationAllowed must be exactly true (false/"unknown" refuse).
+//   3. Target must match in-scope patterns and no out-of-scope pattern,
+//      plus every hosted scope rule (sensitive TLDs, private IPs,
+//      denylisted paths, ports 80/443, no embedded credentials).
+//   4. DRY-RUN BY DEFAULT: prints the plan and sends zero target requests.
+//   5. A real run additionally requires --confirm AND
+//      --i-have-authorization AND a complete attestation in the scope file.
+// Outputs are local files only. Nothing is ever auto-submitted.
+import { execFile } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  validateProgramScope, decideProgramScope, automationGate, attestationGate,
+} from "../lib/program-scope.js";
+import { runTier2 } from "../lib/tier2.js";
+import { generateGroundedReport } from "../lib/report-gen.js";
+import { exportBountyReport } from "../lib/bounty-export.js";
+import { buildNucleiCommand, parseNucleiJsonl } from "../lib/nuclei-adapter.js";
+import { applyTriage } from "../lib/triage.js";
+import { redactSecrets } from "../lib/redact.js";
+
+export const RUNNER_VERSION = "runner-0.1.0";
+
+export function parseArgs(argv) {
+  const args = { planner: undefined, nuclei: false, confirm: false, authorized: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--program") args.program = argv[++i];
+    else if (a === "--target") args.target = argv[++i];
+    else if (a === "--out") args.out = argv[++i];
+    else if (a === "--planner") args.planner = argv[++i];
+    else if (a === "--nuclei") args.nuclei = true;
+    else if (a === "--confirm") args.confirm = true;
+    else if (a === "--i-have-authorization") args.authorized = true;
+    else if (a === "--help" || a === "-h") args.help = true;
+    else throw new Error(`Unknown argument: ${a} (see --help)`);
+  }
+  return args;
+}
+
+export const USAGE = `BugFinder Creed self-hosted bounty runner (${RUNNER_VERSION})
+
+Usage:
+  node runner/run.mjs --program programs/<program>.json --target https://host/path [options]
+
+Options:
+  --program <file>          Program scope JSON (required; see programs/TEMPLATE.json)
+  --target <url>            Target URL inside the program scope (required)
+  --out <dir>               Output directory (default: runner-output/<host>-<timestamp>)
+  --planner agent|baseline  Tier 2 check ordering (default: eval-gate default)
+  --nuclei                  Also run curated Nuclei templates IF a nuclei binary is
+                            already installed (never downloaded; candidates only)
+  --confirm                 Actually run (default is dry-run: plan only, 0 requests)
+  --i-have-authorization    Required with --confirm: you attest the brief allows
+                            automated testing of this target and you are authorized
+
+Gates: automationAllowed must be true in the scope file, attestation must be
+complete, target must be in scope. In-scope does not mean scanner-allowed.
+Outputs (local only, never auto-submitted): report.json, grounded-report.md,
+bounty-hackerone.md, bounty-bugcrowd.md, audit.log`;
+
+function identificationFor(program) {
+  const suffix = program.identification?.userAgentSuffix;
+  const base = "BugFinderCreed/0.2 Tier2 (+https://github.com/Adventureronline/bugfinder-creed; self-hosted program-scope runner)";
+  return {
+    userAgent: suffix ? `${base} ${suffix}` : base,
+    headers: { ...(program.identification?.headers || {}) },
+  };
+}
+
+function defaultNucleiRunner(argv) {
+  return new Promise((resolve) => {
+    execFile(argv[0], argv.slice(1), { timeout: 180_000, maxBuffer: 8 * 1024 * 1024 },
+      (err, stdout, stderr) => resolve({ err, stdout: stdout || "", stderr: stderr || "" }));
+  });
+}
+function defaultWhichNuclei() {
+  return new Promise((resolve) => {
+    execFile("nuclei", ["-version"], { timeout: 10_000 }, (err) => resolve(!err));
+  });
+}
+
+// runRunner(opts) -> { ok, exitCode, dryRun, refusals[], warnings[],
+//   plan, report?, outputs?, auditLines[] }
+// Injectable for tests: programData (object, skips file read), fetcher,
+// nucleiRunner, whichNuclei, log, now.
+export async function runRunner(opts = {}) {
+  const log = opts.log || ((line) => console.log(line));
+  const auditLines = [];
+  const audit = (action, detail) => {
+    const line = `${new Date().toISOString()} ${action} ${redactSecrets(String(detail)).replace(/\s+/g, " ")}`;
+    auditLines.push(line);
+    return line;
+  };
+  const refusals = [];
+  const warnings = [];
+
+  // --- load + validate program scope ---
+  let raw = opts.programData;
+  if (raw === undefined) {
+    if (!opts.program) refusals.push("Missing --program <file>.");
+    else {
+      try { raw = JSON.parse(await readFile(opts.program, "utf8")); }
+      catch (e) { refusals.push(`Cannot read/parse program scope file ${opts.program}: ${e.message}`); }
+    }
+  }
+  let program = null;
+  if (raw !== undefined && !refusals.length) {
+    const v = validateProgramScope(raw);
+    warnings.push(...v.warnings);
+    if (!v.ok) refusals.push(...v.errors.map((e) => `Program scope invalid: ${e}`));
+    else program = v.program;
+  }
+  if (!opts.target) refusals.push("Missing --target <url>.");
+  if (opts.planner !== undefined && !["agent", "baseline"].includes(opts.planner))
+    refusals.push(`--planner must be "agent" or "baseline".`);
+
+  // --- gates that apply even to dry-run ---
+  let decision = null;
+  if (program && opts.target) {
+    const gate = automationGate(program);
+    if (!gate.ok) refusals.push(...gate.reasons);
+    decision = decideProgramScope(opts.target, program);
+    if (!decision.allowed) refusals.push(...decision.reasons.map((r) => `Scope: ${r}`));
+  }
+
+  const dryRun = !opts.confirm;
+  const attestation = program ? attestationGate(program) : { ok: false, reasons: [] };
+  if (!dryRun) {
+    if (!opts.authorized)
+      refusals.push("Real run requires --i-have-authorization in addition to --confirm. Dry-run is the default for a reason.");
+    if (program && !attestation.ok)
+      refusals.push(...attestation.reasons.map((r) => `Attestation: ${r}`));
+  } else if (program && !attestation.ok) {
+    warnings.push(`Attestation incomplete (required before a real run): ${attestation.reasons.join(" ")}`);
+  }
+
+  const plan = program ? {
+    runner: RUNNER_VERSION,
+    program: program.program,
+    platform: program.platform,
+    briefUrl: program.briefUrl,
+    target: opts.target || null,
+    host: decision?.host || null,
+    scopeDecision: decision ? { allowed: decision.allowed, reasons: decision.reasons } : null,
+    automationAllowed: program.automationAllowed,
+    dryRun,
+    budgets: {
+      maxRequests: program.maxRequests,
+      rateLimitPerSec: program.rateLimitPerSec,
+      minIntervalMs: Math.ceil(1000 / program.rateLimitPerSec),
+      planner: opts.planner || "(eval-gate default)",
+      nuclei: opts.nuclei ? "requested (curated allowlist, candidates only, if binary present)" : "off",
+    },
+    identification: identificationFor(program),
+    attestationComplete: attestation.ok,
+  } : null;
+
+  for (const w of warnings) log(`warning: ${w}`);
+  if (plan) {
+    log(`Program: ${plan.program} (${plan.platform})${plan.briefUrl ? ` — brief: ${plan.briefUrl}` : ""}`);
+    log(`Target: ${plan.target}  host: ${plan.host}`);
+    log(`Scope decision: ${decision?.allowed ? "ALLOWED" : "DENIED"} — ${(decision?.reasons || []).join(" ")}`);
+    log(`Budgets: <=${plan.budgets.maxRequests} engine requests, <=${plan.budgets.rateLimitPerSec} req/s ` +
+        `(>=${plan.budgets.minIntervalMs}ms spacing), planner=${plan.budgets.planner}, nuclei=${plan.budgets.nuclei}`);
+    log(`Identification: User-Agent "${plan.identification.userAgent}"` +
+        (Object.keys(plan.identification.headers).length
+          ? `, headers: ${Object.keys(plan.identification.headers).join(", ")}` : ""));
+  }
+  audit("runner.plan",
+    `program=${program?.program || "?"} host=${decision?.host || "?"} path=${decision?.path || "-"} ` +
+    `dryRun=${dryRun} automationAllowed=${program?.automationAllowed} scopeAllowed=${decision?.allowed}`);
+
+  if (refusals.length) {
+    for (const r of refusals) log(`REFUSED: ${r}`);
+    audit("runner.refused", `reasons=${refusals.length} first=${refusals[0]}`);
+    return { ok: false, exitCode: 2, dryRun, refusals, warnings, plan, auditLines };
+  }
+
+  if (dryRun) {
+    log("DRY-RUN: plan only — zero target requests sent. " +
+        "To run for real: add --confirm --i-have-authorization (attestation must be complete).");
+    audit("runner.dry-run", "requests=0");
+    return { ok: true, exitCode: 0, dryRun: true, refusals, warnings, plan, auditLines };
+  }
+
+  // --- real run: same engine, program-scope decider ---
+  const scopeDecider = (url) => decideProgramScope(url, program);
+  const report = await runTier2(opts.target, {
+    scopeDecider,
+    scopeInfo: { type: "program", program: program.program, platform: program.platform },
+    identification: identificationFor(program),
+    planner: opts.planner,
+    fetcher: opts.fetcher,
+    auditFn: async (host, action, detail) => { audit(action, `host=${host} ${detail}`); },
+    limits: {
+      maxRequests: program.maxRequests,
+      minIntervalMs: Math.ceil(1000 / program.rateLimitPerSec),
+      maxDurationMs: Math.min(600_000, Math.ceil((program.maxRequests / program.rateLimitPerSec) * 1000) + 120_000),
+    },
+    limitCeilings: { maxRequests: 300, maxDurationMs: 600_000 },
+  });
+
+  // --- optional curated Nuclei (candidates only) ---
+  if (opts.nuclei) {
+    const which = opts.whichNuclei || defaultWhichNuclei;
+    if (!(await which())) {
+      const note = "Nuclei: --nuclei requested but no nuclei binary found on PATH; skipped (never downloaded). Engine results unaffected.";
+      report.coverage.push(note);
+      audit("nuclei.skipped", "binary-not-found");
+      log(note);
+    } else {
+      const argv = buildNucleiCommand({
+        target: report.target.startUrl,
+        rateLimitPerSec: program.rateLimitPerSec,
+        identification: identificationFor(program),
+      });
+      audit("nuclei.start", `argv=${argv.slice(0, 8).join(" ")} ... rate<=${program.rateLimitPerSec}/s tags-allowlisted severity-capped`);
+      const runner = opts.nucleiRunner || defaultNucleiRunner;
+      const { err, stdout } = await runner(argv);
+      const parsed = parseNucleiJsonl(stdout, { targetHost: report.target.host });
+      report.findings = applyTriage([...report.findings, ...parsed.findings]);
+      report.summary = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+      for (const f of report.findings) report.summary[f.severity] = (report.summary[f.severity] || 0) + 1;
+      report.coverage.push(
+        `Nuclei (curated allowlist tags, intrusive categories excluded, severity capped at high, ` +
+        `rate <=${program.rateLimitPerSec}/s, interactsh disabled): ${parsed.findings.length} candidate finding(s)` +
+        `${parsed.malformed ? `, ${parsed.malformed} malformed output line(s) skipped` : ""}` +
+        `${parsed.offScope ? `, ${parsed.offScope} off-host result(s) dropped` : ""}` +
+        `${err ? `; nuclei exited with an error (${redactSecrets(String(err.message || err)).slice(0, 120)})` : ""}. ` +
+        `Template matches are candidates, never confirmed.`);
+      audit("nuclei.finish", `candidates=${parsed.findings.length} malformed=${parsed.malformed} offScope=${parsed.offScope}`);
+    }
+  }
+
+  // --- outputs (local files only; never auto-submitted) ---
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const outDir = opts.out || path.join("runner-output", `${report.target.host}-${stamp}`);
+  await mkdir(outDir, { recursive: true });
+  const grounded = generateGroundedReport(report);
+  audit("runner.finish",
+    `host=${report.target.host} requests=${report.requestsUsed}/${report.requestBudget} ` +
+    `findings=${report.findings.length} confirmed=${report.findings.filter((f) => f.confidence === "confirmed").length} out=${outDir}`);
+  const outputs = {
+    reportJson: path.join(outDir, "report.json"),
+    groundedReport: path.join(outDir, "grounded-report.md"),
+    bountyHackerOne: path.join(outDir, "bounty-hackerone.md"),
+    bountyBugcrowd: path.join(outDir, "bounty-bugcrowd.md"),
+    auditLog: path.join(outDir, "audit.log"),
+  };
+  await writeFile(outputs.reportJson, JSON.stringify(report, null, 2) + "\n");
+  await writeFile(outputs.groundedReport, grounded.markdown);
+  await writeFile(outputs.bountyHackerOne, exportBountyReport(report, "hackerone"));
+  await writeFile(outputs.bountyBugcrowd, exportBountyReport(report, "bugcrowd"));
+  await writeFile(outputs.auditLog, auditLines.join("\n") + "\n");
+  log(`Done: ${report.findings.length} finding(s), ${report.requestsUsed}/${report.requestBudget} requests. ` +
+      `Outputs in ${outDir}/ (report.json, grounded-report.md, bounty-*.md, audit.log). ` +
+      `Review manually — nothing was submitted anywhere.`);
+  return { ok: true, exitCode: 0, dryRun: false, refusals, warnings, plan, report, outputs, auditLines };
+}
+
+const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
+if (isMain) {
+  let args;
+  try { args = parseArgs(process.argv.slice(2)); }
+  catch (e) { console.error(e.message); console.error(USAGE); process.exit(2); }
+  if (args.help) { console.log(USAGE); process.exit(0); }
+  runRunner(args)
+    .then((r) => process.exit(r.exitCode))
+    .catch((e) => {
+      if (e.status === 403) {
+        console.error(`REFUSED by scope gate: ${(e.reasons || []).join(" ")}`);
+        process.exit(2);
+      }
+      console.error(`Runner failed: ${e.message}`);
+      process.exit(1);
+    });
+}

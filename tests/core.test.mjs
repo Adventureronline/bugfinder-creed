@@ -1144,3 +1144,174 @@ test("eval metrics: deterministic build, all sections present, no blended score"
   assert.equal(a.planner.agent.scopeViolations, 0);
   assert.ok(!("score" in a) && !("overall" in a), "no blended score");
 });
+
+// --- slice 8: self-hosted bounty runner ---
+import { mkdtemp, readFile as readFileFs } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  validateProgramScope, matchHostPattern, decideProgramScope,
+  automationGate, attestationGate,
+} from "../lib/program-scope.js";
+import { buildNucleiCommand, parseNucleiJsonl, NUCLEI_EXCLUDED_TAGS } from "../lib/nuclei-adapter.js";
+import { runRunner, parseArgs } from "../runner/run.mjs";
+
+const RUNNER_PROGRAM = {
+  program: "Example Program", platform: "Bugcrowd",
+  briefUrl: "https://bugcrowd.com/engagements/example",
+  inScope: ["*.example.com", "example.com"],
+  outOfScope: ["payments.example.com"],
+  automationAllowed: true,
+  automationNotes: "Brief explicitly allows automated tools at <=5 req/s with identification header.",
+  identification: { userAgentSuffix: "Bugcrowd-testhunter", headers: { "X-Bug-Bounty": "testhunter" } },
+  rateLimitPerSec: 5, maxRequests: 120,
+  attestation: {
+    confirmedBy: "testhunter", date: "2026-12-22",
+    statement: "I read the program brief; the target is in scope and automated testing is allowed under the program rules.",
+  },
+};
+
+test("runner scope patterns: wildcard/exact/apex/out-wins/sensitive", () => {
+  assert.equal(matchHostPattern("*.example.com", "app.example.com"), true);
+  assert.equal(matchHostPattern("*.example.com", "deep.app.example.com"), true);
+  assert.equal(matchHostPattern("*.example.com", "example.com"), false); // apex not covered by wildcard
+  assert.equal(matchHostPattern("example.com", "example.com"), true);
+  assert.equal(matchHostPattern("example.com", "app.example.com"), false);
+  assert.equal(matchHostPattern("*.example.com", "badexample.com"), false);
+  const { program } = validateProgramScope(RUNNER_PROGRAM);
+  assert.equal(decideProgramScope("https://app.example.com/x", program).allowed, true);
+  assert.equal(decideProgramScope("https://payments.example.com/x", program).allowed, false); // out wins
+  assert.equal(decideProgramScope("https://other.org/x", program).allowed, false);
+  assert.equal(decideProgramScope("https://app.example.com/logout", program).allowed, false); // denylist kept
+  assert.equal(decideProgramScope("https://app.example.com:8080/x", program).allowed, false); // ports kept
+  const gov = validateProgramScope({ ...RUNNER_PROGRAM, inScope: ["*.example.gov"] }).program;
+  assert.equal(decideProgramScope("https://app.example.gov/x", gov).allowed, false); // sensitive TLD still excluded
+});
+
+test("runner program validation: schema errors and caps", () => {
+  assert.equal(validateProgramScope(RUNNER_PROGRAM).ok, true);
+  assert.equal(validateProgramScope({ ...RUNNER_PROGRAM, automationAllowed: "yes" }).ok, false);
+  assert.equal(validateProgramScope({ ...RUNNER_PROGRAM, rateLimitPerSec: 50 }).ok, false);
+  assert.equal(validateProgramScope({ ...RUNNER_PROGRAM, maxRequests: 10000 }).ok, false);
+  assert.equal(validateProgramScope({ ...RUNNER_PROGRAM, inScope: ["https://example.com/path"] }).ok, false);
+  assert.equal(validateProgramScope({ ...RUNNER_PROGRAM, identification: { headers: { Authorization: "Bearer x" } } }).ok, false);
+  const dflt = validateProgramScope({ program: "P", platform: "HackerOne", inScope: ["example.com"], automationAllowed: "unknown" });
+  assert.equal(dflt.ok, true);
+  assert.equal(dflt.program.rateLimitPerSec, 2);
+  assert.equal(dflt.program.maxRequests, 120);
+});
+
+test("runner gates: automation false/unknown refuse, attestation placeholders refuse", async () => {
+  assert.equal(automationGate({ automationAllowed: true }).ok, true);
+  assert.equal(automationGate({ automationAllowed: false }).ok, false);
+  const unknown = automationGate({ automationAllowed: "unknown" });
+  assert.equal(unknown.ok, false);
+  assert.match(unknown.reasons[0], /In-scope does not mean scanner-allowed/);
+  assert.equal(attestationGate(RUNNER_PROGRAM).ok, true);
+  assert.equal(attestationGate({ attestation: { confirmedBy: "REPLACE me", date: "2026-12-22", statement: "x".repeat(30) } }).ok, false);
+  assert.equal(attestationGate({}).ok, false);
+  // Even a dry-run refuses when automation is unknown — zero fetches.
+  let fetched = 0;
+  const r = await runRunner({
+    programData: { ...RUNNER_PROGRAM, automationAllowed: "unknown" },
+    target: "https://lab.example.com/lab",
+    fetcher: async () => { fetched++; throw new Error("must not fetch"); },
+    log: () => {},
+  });
+  assert.equal(r.ok, false);
+  assert.equal(fetched, 0);
+});
+
+test("runner dry-run: plan printed, zero fetches; real run needs both flags + attestation", async () => {
+  let fetched = 0;
+  const fetcher = async () => { fetched++; throw new Error("must not fetch"); };
+  const dry = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab", fetcher, log: () => {},
+  });
+  assert.equal(dry.ok, true);
+  assert.equal(dry.dryRun, true);
+  assert.equal(fetched, 0);
+  const noAuth = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    confirm: true, authorized: false, fetcher, log: () => {},
+  });
+  assert.equal(noAuth.ok, false);
+  assert.match(noAuth.refusals.join(" "), /--i-have-authorization/);
+  const noAttest = await runRunner({
+    programData: { ...RUNNER_PROGRAM, attestation: null },
+    target: "https://lab.example.com/lab",
+    confirm: true, authorized: true, fetcher, log: () => {},
+  });
+  assert.equal(noAttest.ok, false);
+  assert.match(noAttest.refusals.join(" "), /Attestation/);
+  assert.equal(fetched, 0);
+  assert.deepEqual(parseArgs(["--program", "p.json", "--target", "https://x.example/", "--confirm"]),
+    { planner: undefined, nuclei: false, confirm: true, authorized: false, program: "p.json", target: "https://x.example/" });
+});
+
+test("runner confirmed run on mock lab: outputs, audit, identification header", async () => {
+  const { fetcher: siteFetcher, calls } = mockSite();
+  const seenHeaders = [];
+  const fetcher = async (url, opts) => { seenHeaders.push(opts?.headers || {}); return siteFetcher(url); };
+  const out = await mkdtemp(path.join(tmpdir(), "bfc-runner-"));
+  const r = await runRunner({
+    programData: RUNNER_PROGRAM,
+    target: "https://lab.example.com/lab/search?q=widget",
+    confirm: true, authorized: true, fetcher, out, log: () => {},
+  });
+  assert.equal(r.ok, true, JSON.stringify(r.refusals));
+  assert.ok(calls.length > 0 && calls.every((u) => new URL(u).hostname === "lab.example.com"));
+  assert.ok(seenHeaders.every((h) => h["X-Bug-Bounty"] === "testhunter"));
+  assert.ok(seenHeaders.every((h) => /Bugcrowd-testhunter/.test(h["user-agent"] || "")));
+  assert.equal(r.report.scope.type, "program");
+  assert.ok(r.report.findings.some((f) => f.checkId === "tier2.xss.reflected" && f.confidence === "confirmed"));
+  const reportJson = JSON.parse(await readFileFs(r.outputs.reportJson, "utf8"));
+  assert.equal(reportJson.id, r.report.id);
+  const grounded = await readFileFs(r.outputs.groundedReport, "utf8");
+  assert.match(grounded, /self-hosted runner only within the attested program scope/);
+  const h1 = await readFileFs(r.outputs.bountyHackerOne, "utf8");
+  assert.match(h1, /never auto-submits/);
+  assert.match(h1, /Reflected XSS/);
+  const bc = await readFileFs(r.outputs.bountyBugcrowd, "utf8");
+  assert.match(bc, /Bugcrowd-style draft/);
+  const audit = await readFileFs(r.outputs.auditLog, "utf8");
+  assert.match(audit, /runner\.plan/);
+  assert.match(audit, /tier2\.start/);
+  assert.match(audit, /runner\.finish .*requests=\d+\/120/);
+  assert.ok(!audit.includes("widget")); // no query strings in audit log
+});
+
+test("nuclei adapter: allowlisted command, candidate-only parsing", () => {
+  const argv = buildNucleiCommand({
+    target: "https://lab.example.com/", rateLimitPerSec: 99,
+    identification: { userAgent: "UA-test", headers: { "X-Bug-Bounty": "testhunter" } },
+  });
+  const joined = argv.join(" ");
+  assert.equal(argv[0], "nuclei");
+  assert.match(joined, /-tags misconfig,exposure,cve/);
+  for (const tag of ["dos", "fuzz", "bruteforce", "intrusive", "default-login", "headless", "code"])
+    assert.ok(NUCLEI_EXCLUDED_TAGS.includes(tag), tag);
+  assert.match(joined, /-severity info,low,medium,high/); // critical capped out
+  assert.match(joined, /-rate-limit 5/); // capped at 5 even if asked 99
+  assert.match(joined, /-no-interactsh/);
+  assert.match(joined, /X-Bug-Bounty: testhunter/);
+  const jsonl = [
+    JSON.stringify({ "template-id": "exposed-env", info: { name: "Exposed .env", severity: "critical", classification: { "cwe-id": ["cwe-538"] } }, "matched-at": "https://lab.example.com/.env" }),
+    JSON.stringify({ "template-id": "off-host", info: { name: "Wandered", severity: "high" }, "matched-at": "https://evil.example.net/x" }),
+    "not json",
+  ].join("\n");
+  const parsed = parseNucleiJsonl(jsonl, { targetHost: "lab.example.com" });
+  assert.equal(parsed.findings.length, 1);
+  assert.equal(parsed.findings[0].confidence, "candidate"); // never confirmed
+  assert.equal(parsed.findings[0].severity, "high"); // critical capped
+  assert.equal(parsed.malformed, 1);
+  assert.equal(parsed.offScope, 1);
+});
+
+test("hosted scope gate unchanged by runner adapter", () => {
+  const verified = { host: "example.com", status: "verified", expiresAt: new Date(Date.now() + 86400_000).toISOString() };
+  assert.equal(decideScope("https://example.com/", verified).allowed, true);
+  assert.equal(decideScope("https://example.com/", null).allowed, false);
+  assert.equal(decideScope("https://sub.example.com/", verified).allowed, false);
+  assert.match(decideScope("https://example.com/", verified).reasons[0], /ownership-verified until/);
+});

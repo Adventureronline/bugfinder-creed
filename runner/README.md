@@ -1,0 +1,149 @@
+# BugFinder Creed — self-hosted bounty runner (slice 8)
+
+Runs the same Tier 2 engine, agent planner, ML triage, grounded report
+generator and bounty-export drafts as the hosted app — from **your**
+machine and IP, under a program scope file **you** wrote from the program
+brief. The hosted app deliberately never does this: software cannot
+confirm that a bounty program authorizes automated scanning, and several
+programs prohibit it outright despite wide in-scope lists.
+
+**In-scope does not mean scanner-allowed.** That is the whole design.
+
+## Install
+
+```bash
+git clone https://github.com/Adventureronline/bugfinder-creed
+cd bugfinder-creed
+npm install
+```
+
+Node 20+. No new dependencies for the runner. Nuclei is optional and is
+never downloaded for you (see below).
+
+## 1. Research the brief first (automation checklist)
+
+Before writing a scope file, read the program brief and answer, from the
+brief's own wording:
+
+- [ ] What exactly is in scope? (exact hosts vs `*.wildcards`; note the
+      apex is *not* covered by a wildcard here — list it separately)
+- [ ] What is explicitly out of scope? (payment, auth/SSO, third-party
+      vendor hosts — out-of-scope patterns win in this runner)
+- [ ] **Are automated tools/scanners allowed?** Search the brief for
+      "automated", "scanner", "tools", "AI-generated". Many programs say
+      automated scanning is strictly prohibited and automated submissions
+      are not rewarded — if so, stop: set `automationAllowed: false` and
+      do not use this runner on that program. If the brief is silent, that
+      is `"unknown"`, and the runner refuses. Only an explicit allowance
+      is `true`.
+- [ ] Identification requirements? (custom User-Agent suffix and/or a
+      header like `X-Bug-Bounty: <username>` — put them in
+      `identification`; credential/host headers are rejected)
+- [ ] Rate limits? Set `rateLimitPerSec` at or below the brief's limit
+      (default 2, hard cap 5) and `maxRequests` (default 120, cap 300).
+- [ ] Testing restrictions? (no DoS/brute-force/exploitation is already
+      absent from this codebase; check for program-specific bans too)
+
+## 2. Write the program scope file
+
+Copy `programs/TEMPLATE.json` to `programs/<program>.json` and replace
+every `REPLACE` placeholder. The template ships with
+`automationAllowed: "unknown"`, so it refuses to run until you have done
+the research above — that is intentional.
+
+```jsonc
+{
+  "program": "Example Program",
+  "platform": "Bugcrowd",
+  "briefUrl": "https://bugcrowd.com/engagements/example",
+  "inScope": ["*.example.com", "example.com"],
+  "outOfScope": ["payments.example.com"],
+  "automationAllowed": true,           // ONLY if the brief allows automated tools
+  "automationNotes": "Brief: 'automated tools allowed at <=5 req/s with X-Bug-Bounty header'",
+  "identification": {
+    "userAgentSuffix": "Bugcrowd-<your-username>",
+    "headers": { "X-Bug-Bounty": "<your-username>" }
+  },
+  "rateLimitPerSec": 2,
+  "maxRequests": 120,
+  "attestation": {
+    "confirmedBy": "<your name/handle>",
+    "date": "2026-12-22",
+    "statement": "I read the program brief; the target is in scope and automated testing is allowed under the program rules."
+  }
+}
+```
+
+`programs/lab-local.json` is a worked example against this project's own
+verified lab host (attestation still a REPLACE placeholder).
+
+## 3. Dry-run (default — zero target requests)
+
+```bash
+node runner/run.mjs --program programs/<program>.json --target https://app.example.com/
+# or: npm run runner -- --program programs/<program>.json --target https://app.example.com/
+```
+
+Prints the program, scope decision with reasons, budgets, planner and
+identification, and sends **nothing**. Automation `false`/`"unknown"`,
+out-of-scope targets, sensitive TLDs (.gov/.mil/.gov.in/.nic.in/.edu),
+private IPs, non-80/443 ports, embedded credentials and denylisted
+state-changing paths (/logout, /delete, …) are all refused here too.
+
+## 4. Real run (two flags + attestation, all required)
+
+```bash
+node runner/run.mjs --program programs/<program>.json \
+  --target https://app.example.com/search?q=test \
+  --confirm --i-have-authorization [--planner agent|baseline] [--out dir] [--nuclei]
+```
+
+Gates, in order: scope file validates → `automationAllowed === true` →
+target in scope (out-of-scope wins; every hosted scope rule still
+applies, re-checked per request including redirect hops) → complete
+attestation (no REPLACE placeholders) → both flags. The crawl stays on
+the exact target host even under a wildcard program scope.
+
+Checks are the hosted Tier 2 set: bounded crawl, reflected-XSS canary,
+SQLi differential (no extraction), open-redirect proof, exposed-file
+checks (contents never stored), directory-listing/verbose-error.
+GET only, no auth, no POST, no script payloads, hard request/rate/time
+budgets, stop after repeated 5xx. Tier 3 techniques do not exist here.
+
+### Optional curated Nuclei (`--nuclei`)
+
+Only if a `nuclei` binary is already on your PATH (never downloaded,
+templates never fetched by us) and the program allows automation.
+Allowlist-only tags (`misconfig,exposure,cve`), intrusive categories
+excluded (`dos,fuzz,bruteforce,intrusive,default-login,headless,code,…`),
+severity capped at high, rate/concurrency capped, interactsh disabled,
+no retries, identification headers sent. Matches become **candidate**
+findings — leads to verify manually, never confirmed. If the binary is
+absent, the run notes the skip and continues.
+
+## Outputs (local files only — never auto-submitted)
+
+Default `runner-output/<host>-<timestamp>/` (or `--out <dir>`):
+
+| File | Contents |
+|---|---|
+| `report.json` | Full Tier 2 report (findings, triage, planner trace, coverage) |
+| `grounded-report.md` | Citation-grounded narrative (validator-checked) |
+| `bounty-hackerone.md` | HackerOne-style draft — confirmed only, probable watermarked |
+| `bounty-bugcrowd.md` | Bugcrowd-style draft — same rules |
+| `audit.log` | Plan/gate/start/finish decisions, request counts; no secrets, no query strings |
+
+Review everything manually before submitting anything, anywhere. A
+clean report means "no findings from these checks", never "secure".
+
+## Safety rules (non-negotiable)
+
+- Only test targets you are authorized to test, under the program's
+  current brief. Scope changes — re-read before each run.
+- The attestation records *your* claim; it does not manufacture
+  authorization, and neither does this tool.
+- Respect rate limits and identification requirements; stop if the
+  program asks, if you hit other users' data, or if anything looks
+  destructive — then report through the program's own channel.
+- Never point this at a program whose brief bans automated tools, even
+  if the target is listed in scope.
