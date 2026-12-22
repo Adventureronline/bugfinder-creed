@@ -11,6 +11,8 @@ import { validateGraphqlDeepConfig } from "../../../lib/graphql-deep.js";
 import {
   validateUploadConfig, validateSstiConfig, validateXxeConfig,
 } from "../../../lib/upload-checks.js";
+import { validateCacheConfig } from "../../../lib/cache-checks.js";
+import { validateWsConfig } from "../../../lib/ws-checks.js";
 import { getCanaryStatus, canaryStoreConfigured } from "../../../lib/canary-store.js";
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -90,6 +92,8 @@ export async function POST(req) {
     upload: body.checks?.upload === true, // Phase 6A opt-in
     ssti: body.checks?.ssti === true, // Phase 6A opt-in
     xxe: body.checks?.xxe === true, // Phase 6A opt-in
+    cache: body.checks?.cache === true, // Phase 6B opt-in
+    websocket: body.checks?.websocket === true, // Phase 6B opt-in
   };
   const idorObjects = (Array.isArray(body.idorObjects) ? body.idorObjects : []).slice(0, 10)
     .map((pair) => ({ aUrl: String(pair?.aUrl || "").slice(0, 2048), bUrl: String(pair?.bUrl || "").slice(0, 2048) }));
@@ -218,6 +222,38 @@ export async function POST(req) {
         { status: 400, requestId: rid, rateLimit: rl() });
     xxe = input;
   }
+  // Phase 6B cache/WebSocket: designated URL/endpoint only,
+  // validated here for a clean 400. Hosted WebSocket is
+  // handshake-probe only (no frame exchange in serverless fetch).
+  let cache, websocket;
+  if (checks.cache) {
+    if (!body.cache || typeof body.cache !== "object")
+      return apiJson({ error: "Cache check needs a designated URL: cache {url, authenticated?}." },
+        { status: 400, requestId: rid, rateLimit: rl() });
+    const input = {
+      url: pathOpt(body.cache.url),
+      authenticated: body.cache.authenticated === true,
+    };
+    const validated = validateCacheConfig(input, { baseUrl: body.url });
+    if (!validated.ok)
+      return apiJson({ error: `Cache config invalid: ${validated.errors.join(" ")}` },
+        { status: 400, requestId: rid, rateLimit: rl() });
+    cache = input;
+  }
+  if (checks.websocket) {
+    if (!body.websocket || typeof body.websocket !== "object")
+      return apiJson({ error: "WebSocket check needs a designated endpoint: websocket {url, authExpected?}." },
+        { status: 400, requestId: rid, rateLimit: rl() });
+    const input = {
+      url: pathOpt(body.websocket.url),
+      authExpected: body.websocket.authExpected !== false,
+    };
+    const validated = validateWsConfig(input, { baseUrl: body.url });
+    if (!validated.ok)
+      return apiJson({ error: `WebSocket config invalid: ${validated.errors.join(" ")}` },
+        { status: 400, requestId: rid, rateLimit: rl() });
+    websocket = input;
+  }
   const storedXss = body.storedXss && typeof body.storedXss === "object" ? {
     submitUrl: pathOpt(body.storedXss.submitUrl),
     listingUrl: pathOpt(body.storedXss.listingUrl),
@@ -260,6 +296,7 @@ export async function POST(req) {
       resetTokenSample: typeof body.resetTokenSample === "string"
         ? body.resetTokenSample.slice(0, 512) : undefined,
       authFlow, workflow, race, graphqlDeep, upload, ssti, xxe,
+      cache, websocket,
     });
     const saved = await saveTier2Scan(report);
     return apiJson({

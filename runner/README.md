@@ -335,6 +335,24 @@ node runner/run.mjs \
 
 Flags: `--upload-url <url>` + `--upload-field <name>` (default `file`), optional `--upload-listing-url <url>` / `--upload-served-base <url>`; `--ssti` alone probes ≤6 discovered params, `--ssti-url <url> --ssti-param <name>` designates one; `--xxe-url <url>`, external entity only with `--xxe-canary-base <origin>` (or `--canary-base`), `--xxe-no-external-canary` disables it. Caps: ≤4 uploads (≤9 upload requests incl. served-back/listing), ≤6 SSTI params (≤4 probes each), ≤2 XXE POSTs. **No code is ever uploaded** (marker text + script-shaped SVG comment), SSTI probes are arithmetic only, XXE sends one internal entity plus optionally our signed canary URL — no billion-laughs, parameter entities or `file://`. Findings include cleanup guidance naming the canary files; delete them from target storage after the run. Response bodies never appear in plan/logs/audit/outputs.
 
+## Cache poisoning + WebSocket checks (Phase 6B, opt-in)
+
+Designated URL/endpoint only, same automation/attestation/scope gates (outside-scope designated endpoints refuse the run, dry-run included; a denylisted segment on the exact designated URL is the documented exception).
+
+```bash
+node runner/run.mjs \
+  --program programs/lab-local.json \
+  --target https://bugfinder-creed.vercel.app/lab \
+  --cache-url https://bugfinder-creed.vercel.app/lab/cache \
+  --websocket-url wss://bugfinder-creed.vercel.app/lab/ws
+  # dry-run: plan only (endpoints/planned requests)
+# add --confirm --i-have-authorization for the real probes;
+# use the -safe twins (cache-safe/ws-safe) for all-clean;
+# Account A auth via BFC_AUTH_A="x-lab-user: alice" for the safe ws twin
+```
+
+Flags: `--cache-url <url>` + optional `--cache-authenticated` (marks the page authenticated-looking for Cache-Control analysis); `--websocket-url <url>` + optional `--websocket-no-auth-expected` (public socket). Caps: ≤10 cache GETs, ≤6 WebSocket probes. **Cache isolation:** every unkeyed-header canary (`X-Forwarded-Host`, `X-Original-URL`, `X-Rewrite-URL`, `Forwarded`; harmless `.example.invalid` values) carries a **unique `bfc_cb` cache-buster** shared only by its poison/verify pair, so only our isolated cache key can be affected and real users are never served the canary. A cache that ignores the query string entirely would not be buster-isolated — that caveat is in every report, and verdicts cap at probable (CWE-444; authenticated-cacheable CWE-525). **WebSocket full mode (runner):** raw HTTP Upgrade handshakes with full Origin/auth control (cross-origin + Account A = CSWSH shape CWE-352; origin validation CWE-1385; unauthenticated CWE-862) plus a native WebSocket echo canary (Node 22+ global; the browser-style API cannot set headers, so echo is unauthenticated/headerless by construction). Hosted mode is handshake-probe only. Lab ws twins are HTTP mocks (Next handlers cannot complete an upgrade); real frames are proven against a local fixture in tests. Bodies/auth/message values never appear in plan/logs/audit/outputs.
+
 ## Outputs (local files only — never auto-submitted)
 
 Default `runner-output/<host>-<timestamp>/` (or `--out <dir>`):

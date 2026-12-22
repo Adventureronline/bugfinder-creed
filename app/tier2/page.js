@@ -90,6 +90,13 @@ export default function Tier2() {
   const [sstiParam, setSstiParam] = useState("");
   const [checkXxe, setCheckXxe] = useState(false);
   const [xxePath, setXxePath] = useState("");
+  // Phase 6B cache/WebSocket state (opt-in, default off).
+  const [checkCache, setCheckCache] = useState(false);
+  const [cachePath, setCachePath] = useState("");
+  const [cacheAuthenticated, setCacheAuthenticated] = useState(false);
+  const [checkWebsocket, setCheckWebsocket] = useState(false);
+  const [websocketPath, setWebsocketPath] = useState("");
+  const [websocketAuthExpected, setWebsocketAuthExpected] = useState(true);
   const timer = useRef(null);
   useEffect(() => () => clearInterval(timer.current), []);
 
@@ -156,7 +163,8 @@ export default function Tier2() {
         apiFuzz: checkApiFuzz, massAssignmentPost: massAssignPost, blindSsrf: checkBlindSsrf,
         authFlow: checkAuthFlow, workflow: checkWorkflow, race: checkRace,
         graphqlDeep: checkGraphqlDeep, upload: checkUpload,
-        ssti: checkSsti, xxe: checkXxe },
+        ssti: checkSsti, xxe: checkXxe,
+        cache: checkCache, websocket: checkWebsocket },
       ...(checkAuthFlow ? { authFlow: {
         ...(loginPath.trim() ? { loginUrl: abs(loginPath) } : {}),
         ...(protectedPath.trim() ? { protectedUrl: abs(protectedPath) } : {}),
@@ -194,6 +202,11 @@ export default function Tier2() {
         ...(sstiParam.trim() ? { param: sstiParam.trim() } : {}),
       } } : {}),
       ...(checkXxe ? { xxe: { url: abs(xxePath.trim() || target) } } : {}),
+      ...(checkCache ? { cache: { url: abs(cachePath.trim() || target),
+        authenticated: cacheAuthenticated } } : {}),
+      ...(checkWebsocket ? { websocket: {
+        url: abs(websocketPath.trim() || target),
+        authExpected: websocketAuthExpected } } : {}),
       ...(checkRace ? { race: {
         url: abs(racePath.trim() || target), method: raceMethod,
         ...(raceParamsObj ? { params: raceParamsObj } : {}),
@@ -427,6 +440,24 @@ export default function Tier2() {
         <label className="small">Designated XML endpoint URL/path
           <input value={xxePath} onChange={(e) => setXxePath(e.target.value)} style={fieldStyle} placeholder="/lab/xml" /></label>
       </div>}
+      <hr />
+      <p className="muted small"><strong>Phase 6B cache poisoning + WebSocket</strong> — designated URL/endpoint only. <strong>Cache:</strong> unkeyed-header canaries (<span className="mono">X-Forwarded-Host</span>, <span className="mono">X-Original-URL</span>, <span className="mono">X-Rewrite-URL</span>, <span className="mono">Forwarded</span>) with harmless <span className="mono">.example.invalid</span> values, each under a <strong>unique <span className="mono">bfc_cb</span> cache-buster</strong> so only our isolated cache key can be affected — real users are never served the canary (a cache ignoring the query string would not be isolated; that caveat is in the report). Verify request is unauthenticated without the header; ≤10 GETs. <strong>WebSocket (hosted = handshake-probe only):</strong> serverless fetch cannot complete an upgrade or exchange frames, so hosted probes analyse handshake status/headers only (cross-origin + Account A auth = CSWSH shape, unauthenticated acceptance); full raw-handshake + native echo runs in the self-hosted runner (<span className="mono">--websocket-url</span>).</p>
+      <p className="small"><label><input type="checkbox" checked={checkCache} onChange={(e) => setCheckCache(e.target.checked)} />{" "}
+        <strong>Cache-poisoning canaries</strong> — lab twins: <span className="mono">/lab/cache</span> (reflects unkeyed headers, caches under buster key, public + session cookie) vs <span className="mono">/lab/cache-safe</span> (ignores headers, private/no-store).</label></p>
+      {checkCache && <div className="grid">
+        <label className="small">Designated URL/path
+          <input value={cachePath} onChange={(e) => setCachePath(e.target.value)} style={fieldStyle} placeholder="/lab/cache" /></label>
+        <label className="small"><input type="checkbox" checked={cacheAuthenticated} onChange={(e) => setCacheAuthenticated(e.target.checked)} />{" "}
+          Page is authenticated-looking (Cache-Control analysis)</label>
+      </div>}
+      <p className="small"><label><input type="checkbox" checked={checkWebsocket} onChange={(e) => setCheckWebsocket(e.target.checked)} />{" "}
+        <strong>WebSocket handshake probes</strong> — lab mock twins: <span className="mono">/lab/ws</span> (any Origin, no auth) vs <span className="mono">/lab/ws-safe</span> (cross-origin 403, unauthenticated 401; needs Account A <span className="mono">x-lab-user: alice</span>). HTTP mocks — Next handlers cannot complete an upgrade.</label></p>
+      {checkWebsocket && <div className="grid">
+        <label className="small">Designated WebSocket endpoint URL/path
+          <input value={websocketPath} onChange={(e) => setWebsocketPath(e.target.value)} style={fieldStyle} placeholder="/lab/ws" /></label>
+        <label className="small"><input type="checkbox" checked={websocketAuthExpected} onChange={(e) => setWebsocketAuthExpected(e.target.checked)} />{" "}
+          Endpoint should require auth (unauthenticated acceptance is a finding)</label>
+      </div>}
     </details>
     {busy && <div className="progress" role="status"><strong>Actively checking {url}</strong>
       <div className="muted small">Crawling, then canary/differential/redirect/exposed-file probes with ≥200ms spacing. Budget ≤120 requests / ≤90s — this bar is elapsed time, not a made-up percentage.</div>
@@ -434,7 +465,7 @@ export default function Tier2() {
     {err && <div className="err" role="alert">{err}
       {reasons.length > 0 && <ul>{reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
       {reasons.length > 0 && <p>Verify ownership at <a href="/verify">/verify</a>, then retry.</p>}</div>}
-    <p className="muted small">Try it on our own verified host: <span className="mono">https://bugfinder-creed.vercel.app/lab</span> — the <a href="/lab">lab fixtures</a> are deliberately vulnerable fake pages with fixed twins, so confirmed findings there are expected and labelled. Rate limit 3 runs/hour/IP, 10-minute per-host cooldown. No JavaScript execution, no exploitation, no data extraction — ever. POSTs happen only behind separate opt-ins (GraphQL introspection query, stored-XSS form, mass-assignment probe, auth-flow form login with your test accounts, steps inside your designated workflow, one designated race-endpoint burst, GraphQL deep read-only probes, designated upload/XXE canary endpoints).</p>
+    <p className="muted small">Try it on our own verified host: <span className="mono">https://bugfinder-creed.vercel.app/lab</span> — the <a href="/lab">lab fixtures</a> are deliberately vulnerable fake pages with fixed twins, so confirmed findings there are expected and labelled. Rate limit 3 runs/hour/IP, 10-minute per-host cooldown. No JavaScript execution, no exploitation, no data extraction — ever. POSTs happen only behind separate opt-ins (GraphQL introspection query, stored-XSS form, mass-assignment probe, auth-flow form login with your test accounts, steps inside your designated workflow, one designated race-endpoint burst, GraphQL deep read-only probes, designated upload/XXE canary endpoints, designated cache/WebSocket probes).</p>
     {report && <Tier2Report report={report} />}
   </div>);
 }

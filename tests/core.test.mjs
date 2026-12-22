@@ -4792,3 +4792,509 @@ test("6A runner + lab routes: flags, dry-run zero fetches, confirmed run", async
     "https://lab.example.com/lab/upload?list=1"))).text();
   assert.match(listing, /Index of \/lab\/upload\//);
 });
+
+// --- Phase 6B cache poisoning + WebSocket checks ---
+import {
+  validateCacheConfig, analyzeCacheHeaders, cacheHeaderVerdict,
+  cachePoisonDecision, runCacheChecks, UNKEYED_HEADERS,
+  CACHE_BUSTER_PARAM, MAX_CACHE_REQUESTS,
+} from "../lib/cache-checks.js";
+import {
+  validateWsConfig, analyzeWsHandshake, wsDecision, runWsChecks,
+  httpUpgradeProbe, nativeWsConnect, WS_HOSTED_LIMITATION,
+  WS_CROSS_ORIGIN, MAX_WS_REQUESTS,
+} from "../lib/ws-checks.js";
+import { handleLabCache, handleLabWs } from "../lib/lab-cache-ws.js";
+
+function mockCacheWsFetcher({ safe = false } = {}) {
+  const calls = [];
+  const fetcher = async (url, opts = {}) => {
+    const u = new URL(url);
+    calls.push({ method: opts.method || "GET", path: u.pathname,
+      search: u.search, headers: opts.headers || {} });
+    let res = null;
+    if (u.pathname.startsWith("/lab/cache"))
+      res = await handleLabCache(new Request(url, {
+        method: opts.method || "GET", headers: opts.headers }), { safe });
+    else if (u.pathname.startsWith("/lab/ws"))
+      res = await handleLabWs(new Request(url, {
+        method: opts.method || "GET", headers: opts.headers }), { safe });
+    if (res) {
+      const body = await res.text();
+      return { status: res.status, headers: res.headers, body,
+        size: body.length,
+        contentType: res.headers.get("content-type") || "" };
+    }
+    const body = "<html><body>Lab index</body></html>";
+    return { status: u.pathname === "/lab" ? 200 : 404,
+      headers: new Headers({ "content-type": "text/html" }), body,
+      size: body.length, contentType: "text/html" };
+  };
+  return { fetcher, calls };
+}
+const cwCfg = (safe) => ({
+  cache: { url: `https://lab.example.com/lab/cache${safe ? "-safe" : ""}`,
+    authenticated: true },
+  websocket: { url: `https://lab.example.com/lab/ws${safe ? "-safe" : ""}`,
+    authExpected: true },
+});
+
+test("6B validation + pure decisions: allowlist, caps, verdict shapes", () => {
+  assert.equal(MAX_CACHE_REQUESTS, 10);
+  assert.equal(MAX_WS_REQUESTS, 6);
+  assert.equal(CACHE_BUSTER_PARAM, "bfc_cb");
+  assert.deepEqual(UNKEYED_HEADERS.map((h) => h.name),
+    ["x-forwarded-host", "x-original-url", "x-rewrite-url", "forwarded"]);
+  assert.ok(UNKEYED_HEADERS.every((h) =>
+    /example\.invalid|bfc-cache/.test(h.value("tok"))));
+  const c = validateCacheConfig(cwCfg(false).cache);
+  assert.equal(c.ok, true, JSON.stringify(c.errors));
+  assert.equal(c.config.plannedRequests, 9);
+  assert.equal(c.config.authenticated, true);
+  assert.equal(validateCacheConfig({}).ok, false);
+  assert.equal(validateCacheConfig(
+    { url: "https://user:pass@lab.example.com/lab/cache" }).ok, false);
+  assert.equal(validateCacheConfig({ url: "https://lab.example.com/lab/cache",
+    headers: ["x-custom"] }).ok, false);
+  assert.equal(validateCacheConfig({ url: "/lab/cache" },
+    { baseUrl: "https://lab.example.com/lab" }).ok, true);
+  // Cache-header analysis shapes.
+  const pub = analyzeCacheHeaders(new Headers({
+    "cache-control": "public, max-age=60",
+    "set-cookie": "session=lab; Path=/" }), { authenticatedLooking: true });
+  assert.equal(pub.sharedCacheable, true);
+  assert.equal(pub.setCookie, true);
+  assert.equal(cacheHeaderVerdict(pub).verdict, "probable");
+  const priv = analyzeCacheHeaders(new Headers({
+    "cache-control": "private, no-store", vary: "Cookie, X-Forwarded-Host" }),
+    { authenticatedLooking: true });
+  assert.equal(cacheHeaderVerdict(priv).verdict, "clean");
+  assert.equal(priv.varyCoversAuth, true);
+  assert.equal(priv.sharedCacheable, false);
+  const bare = analyzeCacheHeaders(new Headers({}),
+    { authenticatedLooking: true });
+  assert.equal(cacheHeaderVerdict(bare).verdict, "candidate");
+  assert.equal(cacheHeaderVerdict(analyzeCacheHeaders(
+    new Headers({ "cache-control": "public" }),
+    { authenticatedLooking: false })).verdict, "clean");
+  assert.equal(cachePoisonDecision(
+    { reflected: true, cached: true, verifyStatus: 200 }).verdict, "probable");
+  assert.equal(cachePoisonDecision(
+    { reflected: true, cached: false, verifyStatus: 200 }).verdict, "candidate");
+  assert.equal(cachePoisonDecision(
+    { reflected: false, cached: false, verifyStatus: 0 }).verdict, "clean");
+  // WebSocket validation + handshake analysis + decisions.
+  const w = validateWsConfig(
+    { url: "wss://lab.example.com/lab/ws" });
+  assert.equal(w.ok, true, JSON.stringify(w.errors));
+  assert.equal(w.config.httpUrl, "https://lab.example.com/lab/ws");
+  assert.equal(w.config.authExpected, true);
+  assert.equal(w.config.plannedRequests, 4);
+  assert.equal(validateWsConfig(
+    { url: "ws://lab.example.com/lab/ws" }).config.httpUrl,
+    "http://lab.example.com/lab/ws");
+  assert.equal(validateWsConfig({ url: "/lab/ws" },
+    { baseUrl: "https://lab.example.com/lab" }).config.url,
+    "wss://lab.example.com/lab/ws");
+  assert.equal(validateWsConfig({}).ok, false);
+  assert.equal(validateWsConfig(
+    { url: "wss://user:pass@lab.example.com/lab/ws" }).ok, false);
+  assert.equal(validateWsConfig(
+    { url: "ftp://lab.example.com/lab/ws" }).ok, false);
+  const acc = { accepted: true, verdict: "accepted" };
+  const rej = { accepted: false, verdict: "rejected-auth" };
+  assert.equal(analyzeWsHandshake({ status: 101, headers: new Headers() })
+    .verdict, "accepted");
+  assert.equal(analyzeWsHandshake({ status: 200, headers: new Headers({
+    "x-bfc-ws-handshake": "accepted" }) }).verdict, "accepted");
+  assert.equal(analyzeWsHandshake({ status: 401, headers: new Headers() })
+    .verdict, "rejected-auth");
+  assert.equal(analyzeWsHandshake({ status: 426, headers: new Headers() })
+    .verdict, "inconclusive");
+  assert.equal(analyzeWsHandshake({ error: true }).verdict, "inconclusive");
+  assert.deepEqual(wsDecision({ crossOrigin: acc, unauth: acc,
+    authExpected: true, hasAuth: true }).map((d) => d.kind),
+    ["cswsh", "unauthenticated"]);
+  assert.deepEqual(wsDecision({ crossOrigin: acc, unauth: rej,
+    authExpected: true, hasAuth: false }).map((d) => d.kind),
+    ["origin-validation"]);
+  assert.deepEqual(wsDecision({ crossOrigin: rej, unauth: rej,
+    authExpected: true, hasAuth: true }), []);
+  assert.deepEqual(wsDecision({ crossOrigin: acc, unauth: acc,
+    authExpected: false, hasAuth: false,
+    echo: { echoed: true, authenticated: false } }).map((d) => d.kind),
+    ["origin-validation", "echo"]);
+  assert.match(WS_HOSTED_LIMITATION, /handshake-probe only/);
+});
+
+test("6B cache mock twins: poisoned probable, safe clean, buster isolation", async () => {
+  for (const safe of [false, true]) {
+    const { fetcher, calls } = mockCacheWsFetcher({ safe });
+    const config = validateCacheConfig(cwCfg(safe).cache).config;
+    const send = async ({ method, url, headers, auth }) => {
+      const r = await fetcher(url, { method,
+        headers: { ...headers, ...(auth ? { "x-lab-user": "alice" } : {}) } });
+      return { status: r.status, headers: r.headers, body: r.body };
+    };
+    const result = await runCacheChecks(
+      { config, send, hasAuth: true, token: "tok6b" });
+    assert.ok(result.requestsUsed <= MAX_CACHE_REQUESTS);
+    assert.equal(result.advanced.cacheBusterIsolation, true);
+    assert.equal(result.advanced.valuesStored, false);
+    const designated = calls.filter((x) => x.path.startsWith("/lab/cache"));
+    // Unique buster per header test; poison/verify share theirs.
+    const busters = designated.map((x) =>
+      new URLSearchParams(x.search).get("bfc_cb"));
+    assert.ok(busters.every(Boolean), "every request carries a buster");
+    const poisonBusters = designated
+      .filter((x) => UNKEYED_HEADERS.some((h) => x.headers[h.name]))
+      .map((x) => new URLSearchParams(x.search).get("bfc_cb"));
+    assert.equal(new Set(poisonBusters).size, poisonBusters.length,
+      "unique buster per header");
+    // Verify requests: no unkeyed header, no auth.
+    const verify = designated.filter((x) =>
+      !UNKEYED_HEADERS.some((h) => x.headers[h.name]) &&
+      !x.headers["x-lab-user"]);
+    assert.ok(safe || verify.length === UNKEYED_HEADERS.length);
+    if (!safe) {
+      assert.equal(result.outcome, "finding");
+      const ids = result.findings.map((f) => f.checkId);
+      assert.ok(ids.includes("tier2.cache.authenticated-cached"));
+      assert.equal(ids.filter((i) => i === "tier2.cache.poisoning").length,
+        UNKEYED_HEADERS.length);
+      assert.ok(result.findings.every((f) => f.confidence === "probable"));
+      assert.ok(result.advanced.headers.every((h) => h.cached));
+      assert.match(result.coverage.join(" "), /query string/);
+    } else {
+      assert.equal(result.outcome, "clean");
+      assert.equal(result.findings.length, 0);
+      assert.equal(result.advanced.cache.sharedCacheable, false);
+      assert.match(result.advanced.cache.cacheControl, /no-store/);
+    }
+  }
+  // Reflected but never cached = candidate, not poisoning.
+  const config = validateCacheConfig(cwCfg(false).cache).config;
+  const reflectOnly = await runCacheChecks({ config, token: "t",
+    send: async ({ headers }) => ({ status: 200,
+      headers: new Headers({ "cache-control": "private, no-store" }),
+      body: Object.values(headers).join(" ") }) });
+  assert.ok(reflectOnly.findings.length > 0);
+  assert.ok(reflectOnly.findings.every((f) =>
+    f.checkId === "tier2.cache.unkeyed-header" &&
+    f.confidence === "candidate"));
+  const dead = await runCacheChecks({ config, token: "t",
+    send: async () => ({ error: "network" }) });
+  assert.equal(dead.outcome, "inconclusive");
+});
+
+test("6B websocket mock twins: CSWSH+unauth probable, safe clean, echo", async () => {
+  for (const safe of [false, true]) {
+    const { fetcher, calls } = mockCacheWsFetcher({ safe });
+    const config = validateWsConfig(cwCfg(safe).websocket).config;
+    const handshake = async ({ origin, auth }) => {
+      const r = await fetcher(config.httpUrl, { headers: {
+        upgrade: "websocket", connection: "Upgrade",
+        ...(origin ? { origin } : {}),
+        ...(auth ? { "x-lab-user": "alice" } : {}) } });
+      return { status: r.status, headers: r.headers };
+    };
+    const result = await runWsChecks({ config, handshake, hasAuth: true });
+    assert.ok(result.requestsUsed <= MAX_WS_REQUESTS);
+    assert.equal(result.advanced.mode, "handshake-only");
+    assert.match(result.advanced.limitation, /handshake-probe only/);
+    const probes = calls.filter((x) => x.path.startsWith("/lab/ws"));
+    // Cross-origin probe carried auth + cross origin; unauth carried neither.
+    assert.ok(probes.some((x) => x.headers.origin === WS_CROSS_ORIGIN &&
+      x.headers["x-lab-user"] === "alice"));
+    assert.ok(probes.some((x) => x.headers.origin ===
+      "https://lab.example.com" && !x.headers["x-lab-user"]));
+    if (!safe) {
+      assert.deepEqual(result.findings.map((f) => f.checkId).sort(),
+        ["tier2.ws.cswsh", "tier2.ws.unauthenticated"]);
+      assert.ok(result.findings.every((f) => f.confidence === "probable"));
+    } else {
+      assert.equal(result.outcome, "clean");
+      assert.equal(result.findings.length, 0);
+      assert.equal(result.advanced.probes.crossOrigin.status, 403);
+      assert.equal(result.advanced.probes.unauth.status, 401);
+    }
+  }
+  // Echo connect probe (runner mode): verbatim unauth echo = candidate.
+  const config = validateWsConfig(cwCfg(false).websocket).config;
+  const echo = await runWsChecks({ config, hasAuth: false,
+    handshake: async () => ({ status: 401, headers: new Headers() }),
+    connect: async ({ message }) => ({ opened: true, echoed: true,
+      message }) });
+  assert.equal(echo.advanced.mode, "full");
+  assert.equal(echo.advanced.limitation, null);
+  assert.deepEqual(echo.findings.map((f) => f.checkId), ["tier2.ws.echo"]);
+  assert.equal(echo.findings[0].confidence, "candidate");
+  const dead = await runWsChecks({ config, hasAuth: false,
+    handshake: async () => ({ error: "network" }) });
+  assert.equal(dead.outcome, "inconclusive");
+});
+
+test("6B engine: vulnerable twins findings, safe twins clean, auth split", async () => {
+  for (const safe of [false, true]) {
+    const { fetcher, calls } = mockCacheWsFetcher({ safe });
+    const cfg = cwCfg(safe);
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      authA: { "x-lab-user": "alice" },
+      checks: { cache: true, websocket: true },
+      cache: cfg.cache, websocket: cfg.websocket,
+    });
+    const ids = report.findings.map((f) => f.checkId);
+    assert.equal(report.advanced.cache.enabled, true);
+    assert.ok(report.advanced.cache.requestsUsed <= MAX_CACHE_REQUESTS);
+    assert.equal(report.advanced.websocket.enabled, true);
+    assert.equal(report.advanced.websocket.mode, "handshake-only");
+    assert.ok(report.advanced.websocket.requestsUsed <= MAX_WS_REQUESTS);
+    assert.match(report.advanced.websocket.limitation,
+      /handshake-probe only/);
+    // Auth rode poison + cross-origin probes, never verify/unauth.
+    const cacheCalls = calls.filter((c) => c.path.startsWith("/lab/cache"));
+    assert.ok(cacheCalls.some((c) => c.headers["x-lab-user"] === "alice" &&
+      c.headers["x-forwarded-host"]));
+    if (!safe)
+      assert.ok(cacheCalls.some((c) => !c.headers["x-lab-user"] &&
+        !c.headers["x-forwarded-host"]));
+    const wsCalls = calls.filter((c) => c.path.startsWith("/lab/ws"));
+    assert.ok(wsCalls.some((c) => c.headers.origin === WS_CROSS_ORIGIN &&
+      c.headers["x-lab-user"] === "alice"));
+    assert.ok(wsCalls.some((c) => !c.headers["x-lab-user"]));
+    if (!safe) {
+      for (const id of ["tier2.cache.poisoning",
+        "tier2.cache.authenticated-cached", "tier2.ws.cswsh",
+        "tier2.ws.unauthenticated"])
+        assert.ok(ids.includes(id), id);
+      // CVSS attached with the Phase 6B vectors.
+      const poison = report.findings.find((f) =>
+        f.checkId === "tier2.cache.poisoning");
+      assert.ok(poison.cvss && poison.cvss.score > 0);
+    } else {
+      assert.ok(!ids.some((id) => id.startsWith("tier2.cache.")));
+      assert.ok(!ids.some((id) => id.startsWith("tier2.ws.")));
+      assert.ok(report.negatives.some((n) => n.includes("Cache poisoning at")));
+      assert.ok(report.negatives.some((n) => n.includes("WebSocket at")));
+    }
+    assert.ok(report.coverage.some((c) => c.includes("Phase 6B")));
+    assert.ok(report.coverage.some((c) => c.includes("cache-buster")));
+    assert.ok(!JSON.stringify(report).includes("alice"),
+      "auth value never in report");
+  }
+});
+
+test("6B gates: default off zero requests, off-host denial, invalid config", async () => {
+  const cfg = cwCfg(false);
+  // Default off even with configs supplied.
+  {
+    const { fetcher, calls } = mockCacheWsFetcher();
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      cache: cfg.cache, websocket: cfg.websocket,
+    });
+    assert.equal(report.advanced.cache, null);
+    assert.equal(report.advanced.websocket, null);
+    assert.equal(calls.filter((c) =>
+      /\/lab\/(cache|ws)/.test(c.path)).length, 0);
+  }
+  // Off-host designated endpoints: zero designated requests/probes.
+  {
+    const { fetcher, calls } = mockCacheWsFetcher();
+    let handshakes = 0;
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      checks: { cache: true, websocket: true },
+      cache: { url: "https://other.example.net/lab/cache" },
+      websocket: { url: "wss://other.example.net/lab/ws" },
+      wsHandshake: async () => { handshakes++; throw new Error("no"); },
+    });
+    assert.equal(calls.filter((c) =>
+      /\/lab\/(cache|ws)/.test(c.path)).length, 0);
+    assert.equal(handshakes, 0);
+    assert.ok(!report.findings.some((f) =>
+      f.checkId.startsWith("tier2.cache.") ||
+      f.checkId.startsWith("tier2.ws.")));
+  }
+  // Opt-in without designated endpoints: coverage, no requests.
+  {
+    const { fetcher, calls } = mockCacheWsFetcher();
+    const report = await runTier2("https://lab.example.com/lab", {
+      verification: T2_VERIFIED, fetcher, planner: "baseline",
+      limits: { minIntervalMs: 0 },
+      checks: { cache: true, websocket: true },
+    });
+    assert.equal(report.advanced.cache.reason, "no-endpoint-supplied");
+    assert.equal(report.advanced.websocket.reason, "no-endpoint-supplied");
+    assert.equal(calls.filter((c) =>
+      /\/lab\/(cache|ws)/.test(c.path)).length, 0);
+  }
+});
+
+test("6B local ws server fixture: raw upgrade probe + native echo", async () => {
+  const { createServer } = await import("node:http");
+  const { createHash } = await import("node:crypto");
+  const server = createServer((req, res) => { res.writeHead(426); res.end(); });
+  const sockets = new Set();
+  server.on("upgrade", (req, socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    // Safe-server behaviour: cross-origin 403, unauthenticated 401.
+    if (req.headers.origin === WS_CROSS_ORIGIN) {
+      socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      socket.destroy(); return;
+    }
+    if (!req.headers["x-lab-user"] && !req.url.includes("bfc_echo=1")) {
+      // Echo path still needs a socket for nativeWsConnect: the
+      // native client targets ?bfc_echo=1 (it cannot set headers).
+      if (req.headers.origin) {
+        socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+        socket.destroy(); return;
+      }
+    }
+    const accept = createHash("sha1")
+      .update(req.headers["sec-websocket-key"] +
+        "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+      .digest("base64");
+    socket.write("HTTP/1.1 101 Switching Protocols\r\n" +
+      "Upgrade: websocket\r\nConnection: Upgrade\r\n" +
+      `Sec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    socket.on("data", (buf) => {
+      // Minimal single-frame text echo (payload < 126 bytes).
+      const len = buf[1] & 0x7f;
+      const mask = buf.subarray(2, 6);
+      const payload = Buffer.from(buf.subarray(6, 6 + len));
+      for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i % 4];
+      socket.write(Buffer.concat(
+        [Buffer.from([0x81, payload.length]), payload]));
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const port = server.address().port;
+  try {
+    const url = `ws://127.0.0.1:${port}/lab/ws`;
+    const cross = await httpUpgradeProbe({ url,
+      headers: { "x-lab-user": "alice" }, origin: WS_CROSS_ORIGIN });
+    assert.equal(cross.status, 403);
+    const unauth = await httpUpgradeProbe({ url,
+      origin: `http://127.0.0.1:${port}` });
+    assert.equal(unauth.status, 401);
+    const auth = await httpUpgradeProbe({ url,
+      headers: { "x-lab-user": "alice" },
+      origin: `http://127.0.0.1:${port}` });
+    assert.equal(auth.status, 101);
+    const echo = await nativeWsConnect(
+      { url: `${url}?bfc_echo=1`, message: "bfc-ws-echo-test" });
+    assert.equal(echo.opened, true, JSON.stringify(echo));
+    assert.equal(echo.echoed, true);
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    server.close();
+  }
+});
+
+test("6B runner + lab routes: flags, dry-run zero fetches, confirmed run", async () => {
+  const parsed = parseArgs(["--program", "p.json",
+    "--target", "https://lab.example.com/lab",
+    "--cache-url", "https://lab.example.com/lab/cache",
+    "--cache-authenticated",
+    "--websocket-url", "wss://lab.example.com/lab/ws",
+    "--websocket-no-auth-expected"]);
+  assert.equal(parsed.cacheUrl, "https://lab.example.com/lab/cache");
+  assert.equal(parsed.cacheAuthenticated, true);
+  assert.equal(parsed.websocketUrl, "wss://lab.example.com/lab/ws");
+  assert.equal(parsed.websocketAuthExpected, false);
+  const logs = [];
+  let fetched = 0;
+  const dry = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    cacheUrl: "https://lab.example.com/lab/cache",
+    cacheAuthenticated: true,
+    websocketUrl: "wss://lab.example.com/lab/ws",
+    fetcher: async () => { fetched++; throw new Error("must not fetch"); },
+    wsHandshake: async () => { fetched++; throw new Error("must not probe"); },
+    wsConnect: async () => { fetched++; throw new Error("must not connect"); },
+    log: (line) => logs.push(line),
+  });
+  assert.equal(dry.ok, true, JSON.stringify(dry.refusals));
+  assert.equal(fetched, 0);
+  assert.equal(dry.plan.advanced.cache.path, "/lab/cache");
+  assert.equal(dry.plan.advanced.cache.plannedRequests, 9);
+  assert.equal(dry.plan.advanced.websocket.path, "/lab/ws");
+  assert.equal(dry.plan.advanced.websocket.plannedRequests, 4);
+  assert.ok(logs.join("\n").includes("cache=/lab/cache"));
+  assert.ok(logs.join("\n").includes("websocket=/lab/ws"));
+  // Out-of-scope designated endpoint refuses, dry-run included.
+  const refused = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    cacheUrl: "https://outside.other.net/lab/cache",
+    fetcher: async () => { fetched++; throw new Error("must not fetch"); },
+    log: () => {},
+  });
+  assert.equal(refused.ok, false);
+  assert.equal(fetched, 0);
+  // Confirmed run against vulnerable mocks (injected ws transport).
+  const { fetcher } = mockCacheWsFetcher({ safe: false });
+  const out = await mkdtemp(path.join(tmpdir(), "bfc-runner-6b-"));
+  const r = await runRunner({
+    programData: RUNNER_PROGRAM, target: "https://lab.example.com/lab",
+    confirm: true, authorized: true, fetcher, out,
+    authAHeaders: ["x-lab-user: alice"],
+    cacheUrl: "https://lab.example.com/lab/cache",
+    cacheAuthenticated: true,
+    websocketUrl: "wss://lab.example.com/lab/ws",
+    wsHandshake: async ({ headers, origin }) => {
+      const res = await handleLabWs(new Request(
+        "https://lab.example.com/lab/ws", { headers: {
+          ...headers, ...(origin ? { origin } : {}),
+          upgrade: "websocket", connection: "Upgrade" } }), { safe: false });
+      return { status: res.status, headers: res.headers };
+    },
+    wsConnect: async ({ message }) => ({ opened: true, echoed: true,
+      message }),
+    log: () => {},
+  });
+  assert.equal(r.ok, true, JSON.stringify(r.refusals));
+  const ids = r.report.findings.map((f) => f.checkId);
+  assert.ok(ids.includes("tier2.cache.poisoning"));
+  assert.ok(ids.includes("tier2.ws.cswsh"));
+  assert.ok(ids.includes("tier2.ws.echo"));
+  assert.equal(r.report.advanced.websocket.mode, "full");
+  assert.ok(!JSON.stringify(r.report).includes("alice"),
+    "auth value never in runner report");
+  // Lab routes directly.
+  const cacheRoute = await import("../app/lab/cache/route.js");
+  const poisoned = await cacheRoute.GET(new Request(
+    "https://lab.example.com/lab/cache?bfc_cb=test123",
+    { headers: { "x-forwarded-host": "bfc-cache-t.example.invalid" } }));
+  assert.equal(poisoned.status, 200);
+  assert.match(await poisoned.text(), /bfc-cache-t\.example\.invalid/);
+  const cached = await cacheRoute.GET(new Request(
+    "https://lab.example.com/lab/cache?bfc_cb=test123"));
+  assert.equal(cached.headers.get("x-cache"), "HIT");
+  assert.match(await cached.text(), /bfc-cache-t\.example\.invalid/);
+  const wsRoute = await import("../app/lab/ws/route.js");
+  const wsSafeRoute = await import("../app/lab/ws-safe/route.js");
+  const noUpgrade = await wsRoute.GET(new Request(
+    "https://lab.example.com/lab/ws"));
+  assert.equal(noUpgrade.status, 426);
+  const accepted = await wsRoute.GET(new Request(
+    "https://lab.example.com/lab/ws", { headers: {
+      upgrade: "websocket", connection: "Upgrade",
+      origin: WS_CROSS_ORIGIN } }));
+  assert.equal(accepted.headers.get("x-bfc-ws-handshake"), "accepted");
+  const crossSafe = await wsSafeRoute.GET(new Request(
+    "https://lab.example.com/lab/ws-safe", { headers: {
+      upgrade: "websocket", connection: "Upgrade",
+      origin: WS_CROSS_ORIGIN, "x-lab-user": "alice" } }));
+  assert.equal(crossSafe.status, 403);
+  const unauthSafe = await wsSafeRoute.GET(new Request(
+    "https://lab.example.com/lab/ws-safe", { headers: {
+      upgrade: "websocket", connection: "Upgrade",
+      origin: "https://lab.example.com" } }));
+  assert.equal(unauthSafe.status, 401);
+});

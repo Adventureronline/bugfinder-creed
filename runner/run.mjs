@@ -41,6 +41,10 @@ import { validateGraphqlDeepConfig } from "../lib/graphql-deep.js";
 import {
   validateUploadConfig, validateSstiConfig, validateXxeConfig,
 } from "../lib/upload-checks.js";
+import { validateCacheConfig } from "../lib/cache-checks.js";
+import {
+  validateWsConfig, httpUpgradeProbe, nativeWsConnect,
+} from "../lib/ws-checks.js";
 import { runDomExec } from "./dom-runner.mjs";
 import { sourcesFromReport, DOM_EXEC_HONESTY } from "../lib/dom-exec.js";
 
@@ -113,6 +117,10 @@ export function parseArgs(argv) {
     else if (a === "--xxe-url") args.xxeUrl = argv[++i];
     else if (a === "--xxe-no-external-canary") args.xxeExternalCanary = false;
     else if (a === "--xxe-canary-base") args.xxeCanaryBase = argv[++i];
+    else if (a === "--cache-url") args.cacheUrl = argv[++i];
+    else if (a === "--cache-authenticated") args.cacheAuthenticated = true;
+    else if (a === "--websocket-url") args.websocketUrl = argv[++i];
+    else if (a === "--websocket-no-auth-expected") args.websocketAuthExpected = false;
     else if (a === "--blind-ssrf") args.blindSsrf = true;
     else if (a === "--canary-base") { args.blindSsrf = true; args.canaryBase = argv[++i]; }
     else if (a === "--nuclei") args.nuclei = true;
@@ -259,6 +267,38 @@ Options:
                             --canary-base) is given. No billion-laughs,
                             parameter entities or file://. Lab:
                             --xxe-url .../lab/xml (safe twin /lab/xml-safe)
+  --cache-url <url> [--cache-authenticated]
+                            Web-cache poisoning canaries (Phase 6B,
+                            opt-in): <=10 GETs to ONE designated URL;
+                            unkeyed-header canaries (X-Forwarded-Host,
+                            X-Original-URL, X-Rewrite-URL, Forwarded)
+                            each under a UNIQUE bfc_cb cache-buster so
+                            only our isolated cache key can be
+                            affected (a cache ignoring the query
+                            string would not be isolated; canary
+                            values are harmless .example.invalid
+                            hosts). Verify request is unauthenticated
+                            without the header. --cache-authenticated
+                            marks the page authenticated-looking for
+                            Cache-Control analysis. Lab:
+                            --cache-url .../lab/cache (safe twin
+                            /lab/cache-safe)
+  --websocket-url <url> [--websocket-no-auth-expected]
+                            WebSocket checks (Phase 6B, opt-in): <=6
+                            probes to ONE designated endpoint — raw
+                            Upgrade handshakes with Origin/auth
+                            control (cross-origin + Account A auth =
+                            CSWSH shape CWE-352, origin validation
+                            CWE-1385, unauthenticated CWE-862) plus
+                            a native WebSocket echo canary
+                            (unauthenticated, headerless — the
+                            browser-style API cannot set headers).
+                            Auth is expected by default;
+                            --websocket-no-auth-expected for public
+                            sockets. Lab mock: --websocket-url
+                            wss://.../lab/ws (safe twin /lab/ws-safe;
+                            HTTP mock — Next handlers cannot
+                            complete an upgrade)
   --blind-ssrf --canary-base https://bugfinder-creed.vercel.app
                             Inject signed canary URLs into URL-like params;
                             tokens minted/polled via the canary deployment
@@ -362,6 +402,8 @@ export async function runRunner(opts = {}) {
     upload: Boolean(opts.uploadUrl || opts.uploadData !== undefined),
     ssti: opts.ssti === true || opts.sstiData !== undefined,
     xxe: Boolean(opts.xxeUrl || opts.xxeData !== undefined),
+    cache: Boolean(opts.cacheUrl || opts.cacheData !== undefined),
+    websocket: Boolean(opts.websocketUrl || opts.websocketData !== undefined),
   };
   // Phase 4B credentials: env only. Flags reference env var NAMES,
   // never values, so secrets stay out of shell history/process lists.
@@ -625,6 +667,57 @@ export async function runRunner(opts = {}) {
     }
   }
 
+  // --- Phase 6B cache/WebSocket configs (designated URL/endpoint) ---
+  let cacheDef, cacheSummary = null;
+  if (checks.cache) {
+    const rawCache = opts.cacheData !== undefined ? opts.cacheData : {
+      url: opts.cacheUrl,
+      ...(opts.cacheAuthenticated ? { authenticated: true } : {}),
+    };
+    const validated = validateCacheConfig(rawCache,
+      { baseUrl: opts.target || undefined });
+    if (!validated.ok)
+      refusals.push(...validated.errors.map((e) => `Cache config invalid: ${e}`));
+    else {
+      cacheDef = rawCache;
+      cacheSummary = { path: validated.config.path,
+        authenticated: validated.config.authenticated,
+        headers: validated.config.headers,
+        plannedRequests: validated.config.plannedRequests,
+        valuesStored: false };
+      if (program) {
+        const d = decideProgramScope(validated.config.url, program);
+        if (!d.allowed &&
+            !(d.reasons.length === 1 && /denylisted/.test(d.reasons[0])))
+          refusals.push(`Cache URL (${validated.config.path}) is outside program scope: ${d.reasons.join(" ")}`);
+      }
+    }
+  }
+  let websocketDef, websocketSummary = null;
+  if (checks.websocket) {
+    const rawWs = opts.websocketData !== undefined ? opts.websocketData : {
+      url: opts.websocketUrl,
+      ...(opts.websocketAuthExpected === false ? { authExpected: false } : {}),
+    };
+    const validated = validateWsConfig(rawWs,
+      { baseUrl: opts.target || undefined });
+    if (!validated.ok)
+      refusals.push(...validated.errors.map((e) => `WebSocket config invalid: ${e}`));
+    else {
+      websocketDef = rawWs;
+      websocketSummary = { path: validated.config.path,
+        authExpected: validated.config.authExpected,
+        plannedRequests: validated.config.plannedRequests,
+        valuesStored: false };
+      if (program) {
+        const d = decideProgramScope(validated.config.httpUrl, program);
+        if (!d.allowed &&
+            !(d.reasons.length === 1 && /denylisted/.test(d.reasons[0])))
+          refusals.push(`WebSocket endpoint (${validated.config.path}) is outside program scope: ${d.reasons.join(" ")}`);
+      }
+    }
+  }
+
   // --- gates that apply even to dry-run ---
   let decision = null;
   if (program && opts.target) {
@@ -681,6 +774,8 @@ export async function runRunner(opts = {}) {
       upload: uploadSummary,
       ssti: sstiSummary,
       xxe: xxeSummary,
+      cache: cacheSummary,
+      websocket: websocketSummary,
     },
   } : null;
 
@@ -715,6 +810,12 @@ export async function runRunner(opts = {}) {
             : "") +
           (plan.advanced.xxe
             ? ` xxe=${plan.advanced.xxe.path} planned<=${plan.advanced.xxe.plannedRequests}req externalCanary=${plan.advanced.xxe.externalCanary && plan.advanced.xxe.canaryBaseConfigured ? "signed-canary" : "off"} (single internal entity; no file://)`
+            : "") +
+          (plan.advanced.cache
+            ? ` cache=${plan.advanced.cache.path} planned<=${plan.advanced.cache.plannedRequests}req headers=[${plan.advanced.cache.headers.join(",")}] (unique bfc_cb buster per header; only our isolated cache key affected)`
+            : "") +
+          (plan.advanced.websocket
+            ? ` websocket=${plan.advanced.websocket.path} planned<=${plan.advanced.websocket.plannedRequests}probes authExpected=${plan.advanced.websocket.authExpected} (raw Upgrade handshake + native echo; values never shown/stored)`
             : "") +
           (seedNotes.length ? `; ${seedNotes.join("; ")}` : ""));
     log(`Identification: User-Agent "${plan.identification.userAgent}"` +
@@ -783,7 +884,16 @@ export async function runRunner(opts = {}) {
     } : undefined,
     apiOperations, canary, workflow: workflowDef, race: raceDef,
     graphqlDeep: graphqlDeepDef, upload: uploadDef, ssti: sstiDef,
-    xxe: xxeDef,
+    xxe: xxeDef, cache: cacheDef, websocket: websocketDef,
+    // Phase 6B runner-side WebSocket transport: raw Upgrade probe
+    // (Origin/auth control) + native WebSocket echo. Injectable
+    // for tests; hosted mode never passes these (handshake-only).
+    wsHandshake: opts.wsHandshake || (checks.websocket
+      ? ({ url, headers, origin }) => httpUpgradeProbe({ url, headers, origin })
+      : undefined),
+    wsConnect: opts.wsConnect || (checks.websocket
+      ? ({ url, message }) => nativeWsConnect({ url, message })
+      : undefined),
     logoutUrl: opts.logoutUrl, protectedUrl: opts.protectedUrl,
     massAssignmentUrl: opts.massAssignmentUrl,
     resetTokenSample: env.BFC_RESET_TOKEN_SAMPLE || undefined,

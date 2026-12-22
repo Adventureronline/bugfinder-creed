@@ -64,8 +64,9 @@ export function Tier2Report({ report }) {
       report.advanced.authHardening || report.advanced.apiFuzz?.length ||
       report.advanced.blindSsrf?.length || report.advanced.authFlow ||
       report.advanced.workflow || report.advanced.race || report.advanced.graphqlDeep ||
-      report.advanced.upload || report.advanced.ssti?.length || report.advanced.xxe) ? (
-      <div className="card"><h3>Advanced checks (Phase 2B/3B/4B/5A/5B/5C/6A)</h3>
+      report.advanced.upload || report.advanced.ssti?.length || report.advanced.xxe ||
+      report.advanced.cache || report.advanced.websocket) ? (
+      <div className="card"><h3>Advanced checks (Phase 2B/3B/4B/5A/5B/5C/6A/6B)</h3>
         {report.advanced.seeds?.supplied ? <p className="muted small">Seeds: {report.advanced.seeds.supplied} supplied, {report.advanced.seeds.queued} queued, {report.advanced.seeds.dropped} dropped (never fetched).</p> : null}
         {(report.advanced.auth?.aHeaderNames?.length || report.advanced.auth?.bHeaderNames?.length) ?
           <p className="muted small">Test-account headers used (names only, values never stored): A [{report.advanced.auth.aHeaderNames.join(", ")}] · B [{report.advanced.auth.bHeaderNames.join(", ")}]</p> : null}
@@ -200,6 +201,38 @@ export function Tier2Report({ report }) {
                 ? (report.advanced.xxe.external.hit ? "HIT" : "not fetched")
                 : `not attempted (${report.advanced.xxe.external.reason})`}
               {" "}→ <strong>{report.advanced.xxe.verdict}</strong> · bodies never stored</>}</p> : null}
+        {report.advanced.cache ? <div className="small">
+          <p className="muted">Cache poisoning canaries (Phase 6B):{" "}
+            {report.advanced.cache.enabled === false
+              ? <>not run ({report.advanced.cache.reason})</>
+              : <><span className="mono">{report.advanced.cache.path}</span>
+                {" "}· {report.advanced.cache.requestsUsed}/{report.advanced.cache.requestCap} GET(s)
+                {" "}→ <strong>{report.advanced.cache.verdict}</strong>
+                {" "}· unique bfc_cb cache-buster per header (only our isolated cache key affected)
+                {" "}· Cache-Control: {report.advanced.cache.cache.cacheControl || "(absent)"}
+                {" "}· Vary: {report.advanced.cache.cache.vary.join(", ") || "(absent)"}</>}</p>
+          {report.advanced.cache.headers?.length ? <ul>
+            {report.advanced.cache.headers.map((h) => (
+              <li key={h.name}><span className="mono">{h.name}</span>:{" "}
+                reflected {h.reflected ? "YES" : "no"} · cached {h.cached ? "YES" : "no"}
+                {" "}→ <strong>{h.verdict}</strong>
+                {" "}(poison HTTP {h.poisonStatus}{h.verifyStatus ? `, verify HTTP ${h.verifyStatus}` : ""})</li>))}</ul> : null}
+        </div> : null}
+        {report.advanced.websocket ? <div className="small">
+          <p className="muted">WebSocket checks (Phase 6B):{" "}
+            {report.advanced.websocket.enabled === false
+              ? <>not run ({report.advanced.websocket.reason})</>
+              : <><span className="mono">{report.advanced.websocket.path}</span>
+                {" "}· {report.advanced.websocket.mode} mode
+                {" "}· {report.advanced.websocket.requestsUsed}/{report.advanced.websocket.requestCap} probe(s)
+                {" "}→ <strong>{report.advanced.websocket.verdict}</strong>
+                {" "}· cross-origin: {report.advanced.websocket.probes.crossOrigin?.verdict || "not-run"}
+                {" "}· unauthenticated: {report.advanced.websocket.probes.unauth?.verdict || "not-run"}
+                {report.advanced.websocket.probes.echo
+                  ? <> · echo: {report.advanced.websocket.probes.echo.echoed ? "verbatim" : "no-echo"}</> : null}</>}</p>
+          {report.advanced.websocket.limitation
+            ? <p className="muted">{report.advanced.websocket.limitation}</p> : null}
+        </div> : null}
         {report.advanced.blindSsrf?.length ? <ul className="small">{report.advanced.blindSsrf.map((d, i) => (
           <li key={i}>Blind SSRF canary <span className="mono">{d.path}?{d.param}=</span>: target HTTP {d.targetStatus}, canary hit: <strong>{d.hit ? "YES" : "no"}</strong>{d.hitAt ? ` at ${d.hitAt}` : ""}</li>))}</ul> : null}
       </div>) : null}
