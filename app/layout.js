@@ -1,0 +1,11 @@
+import "./globals.css";
+export const metadata = { title: "BugFinder Creed — evidence-first passive security assessment", description: "Paste a URL, get evidence-backed Tier-1 passive findings with confidence classes, coverage and negative results. No demo score.", openGraph: { title: "BugFinder Creed", description: "Evidence-first passive security assessment. No demo score.", type: "website" } };
+export default function RootLayout({ children }) {
+  return (<html lang="en"><body>
+    <header className="top"><a className="brand" href="/">⚔ BugFinder <span>Creed</span></a>
+      <nav><a href="/">Scan</a><a href="/method">Method</a><a href="/eval">Eval</a>
+      <a href="https://github.com/Adventureronline/bugfinder-creed" target="_blank" rel="noreferrer">GitHub</a></nav></header>
+    <main>{children}</main>
+    <footer>Passive Tier-1 assessment only in this slice. A clean report means “no findings from these checks”, never “this site is secure”. Only test systems you own or are authorized to test.</footer>
+  </body></html>);
+}

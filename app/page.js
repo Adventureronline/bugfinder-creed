@@ -1,0 +1,47 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+export default function Home() {
+  const [url, setUrl] = useState(""); const [busy, setBusy] = useState(false); const [err, setErr] = useState(""); const [elapsed, setElapsed] = useState(0); const timer = useRef(null);
+  useEffect(() => () => clearInterval(timer.current), []);
+  const router = useRouter();
+  async function scan(e) {
+    e.preventDefault(); setBusy(true); setErr(""); setElapsed(0);
+    const started = Date.now();
+    timer.current = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 500);
+    const target = /^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`;
+    try {
+      const r = await fetch("/api/scan", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: target }), signal: AbortSignal.timeout(45000) });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || `Scan failed (HTTP ${r.status}). Try again in a moment.`);
+      try { localStorage.setItem(`bfc-scan-${data.id}`, JSON.stringify(data)); } catch { /* report still opens via download-free view may be missing; storage full */ }
+      router.push(`/scan/${data.id}`);
+    } catch (e2) {
+      setErr(e2.name === "TimeoutError" ? "Scan timed out after 45s — the target may be very slow. Try again." : e2.message);
+      setBusy(false);
+    } finally { clearInterval(timer.current); }
+  }
+  return (<div>
+    <p className="badge conf-confirmed">Tier 1 · passive · live</p>
+    <h1>Paste a URL. Get <span className="red">evidence</span>, not a demo score.</h1>
+    <p className="lede">BugFinder Creed runs a bounded passive assessment of any public URL — transport, headers, cookies, CORS, DNS posture, certificate, technology fingerprint and known-vulnerable library versions — and reports every finding with its evidence, a code-derived confidence class, coverage gaps and the checks that came back clean.</p>
+    <form className="scanbox" onSubmit={scan}>
+      <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com" aria-label="URL to assess" required />
+      <button disabled={busy}>{busy ? `Scanning… ${elapsed}s` : "Run passive scan"}</button>
+    </form>
+    {busy && <div className="progress" role="status"><strong>Assessing {url}</strong><div className="muted small">Fetching the page, then checking transport, headers, cookies, CORS, DNS, certificate and known-vulnerable libraries. Usually 5–30s depending on the target — this bar is elapsed time, not a made-up percentage.</div><div className="bar"><i style={{ width: `${Math.min(96, elapsed * 3)}%` }} /></div></div>}
+    {err && <div className="err" role="alert">{err}</div>}
+    <p className="muted small">At most ~12 requests to the target, identified User-Agent, no crawling, no parameter testing, no exposed-file probing. Active checks (Tier 2) will require ownership verification. Results are stored only in your browser in this slice.</p>
+    <div className="grid">
+      <div className="card"><h3>Confidence, not vibes</h3><p className="muted">Confirmed / Probable / Candidate / Informational — derived by code from evidence. A version-string CVE match is a Candidate with a backport warning, never “you are vulnerable”.</p></div>
+      <div className="card"><h3>Live public data</h3><p className="muted">DNS-over-HTTPS, RDAP domain age, Certificate Transparency subdomains, OSV advisories prioritised by CISA KEV + FIRST EPSS — fetched fresh at scan time, degraded honestly when a source is down.</p></div>
+      <div className="card"><h3>Coverage &amp; negatives</h3><p className="muted">Every report lists what could not be checked and every check that ran clean. No made-up security grade. Missing-header hygiene is tagged “usually out of scope” for bounty programs.</p></div>
+    </div>
+    <h2>The three tiers</h2>
+    <div className="grid">
+      <div className="card"><h3>Tier 1 — any URL (live)</h3><p className="muted">Single fetch + redirects, header/cookie/CSP/CORS analysis, TLS, DNS SPF/DMARC/CAA, RDAP, CT subdomains, fingerprint, JS library versions, masked secret patterns, security.txt.</p></div>
+      <div className="card"><h3>Tier 2 — verified owners (next)</h3><p className="muted">Crawl, parameter discovery, reflected-XSS canary, SQLi differential, exposed-file checks, curated Nuclei subset — only after DNS-TXT/file ownership verification, with request/response proof.</p></div>
+      <div className="card"><h3>Tier 3 — never</h3><p className="muted">Brute force, DoS, RCE exploitation, database dumping, account bypass. Absent from the codebase, not hidden behind a flag.</p></div>
+    </div>
+  </div>);
+}
