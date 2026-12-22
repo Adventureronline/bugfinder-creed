@@ -2009,14 +2009,17 @@ import { runFixtureBenchmark, benchmarkScopeDecider, BENCHMARK_GROUND_TRUTH } fr
 import { reliabilityBins, brierScore, fitPlatt, applyPlatt, evaluateCalibration } from "../lib/calibration.js";
 
 
-test("Phase 3A fixture benchmark: deterministic, per-class, stored-XSS FN published", async () => {
+test("Phase 3A/3B fixture benchmark: deterministic, per-class, stored-XSS now TP", async () => {
   const a = await runFixtureBenchmark();
   const b = await runFixtureBenchmark();
   assert.deepEqual(a.totals, b.totals);
   assert.deepEqual(a.byClass, b.byClass);
   assert.ok(a.pairs >= 15, `pairs=${a.pairs}`);
   assert.equal(a.totals.fp, 0);
-  assert.equal(a.byClass["xss-stored"].fn, 1); // expected FN, not hidden
+  assert.equal(a.byClass["xss-stored"].tp, 1); // Phase 3B: canary + re-fetch
+  assert.equal(a.byClass["xss-stored"].fn, 0);
+  assert.equal(a.byClass["dom-xss"].tp, 1); // Phase 3B static analysis pair
+  assert.equal(a.totals.fn, 0);
   assert.equal(a.byClass["xss-reflected"].recall, 1);
   assert.equal(a.byClass.idor.tp, 2);
   assert.equal(BENCHMARK_GROUND_TRUTH.length, 15);
@@ -2083,4 +2086,262 @@ test("Phase 3A calibration math: bins, Brier, Platt identity guard", () => {
   ];
   const ev2 = evaluateCalibration(balanced);
   assert.ok(ev2.after.brier < ev2.before.brier);
+});
+
+// ---- Phase 3B: deeper active engine ----
+import { analyzeDomXss, domXssFindings } from "../lib/dom-xss.js";
+import { cookieScopeFindings, logoutDecision, analyzeResetToken } from "../lib/auth-hardening.js";
+import { buildApiFuzzPlan, typeConfusionDecision, massAssignmentDecision, methodTamperingDecision } from "../lib/api-fuzz.js";
+import { mintCanaryToken, verifyCanaryToken, hashCanaryToken, CANARY_TTL_MS } from "../lib/canary.js";
+
+test("3B DOM XSS: vuln flow traced, textContent + DOMPurify clean", () => {
+  const vuln = "var q = location.hash.slice(1); document.getElementById('o').innerHTML = q;";
+  const flows = analyzeDomXss(vuln);
+  assert.equal(flows.length, 1);
+  assert.equal(flows[0].source, "location.hash");
+  assert.match(flows[0].sink, /innerHTML/);
+  assert.equal(analyzeDomXss(
+    "var q = location.hash; el.textContent = q;").length, 0);
+  assert.equal(analyzeDomXss(
+    "var h = DOMPurify.sanitize(location.search); el.innerHTML = h;").length, 0);
+  assert.equal(analyzeDomXss(
+    "window.addEventListener('message', function(e){ el.innerHTML = e.data; });").length, 1);
+  assert.equal(analyzeDomXss("el.innerHTML = '<b>static</b>';").length, 0);
+  const f = domXssFindings(vuln, "https://lab.example.com/main.js");
+  assert.equal(f[0].checkId, "dom.xss.candidate");
+  assert.equal(f[0].confidence, "candidate");
+});
+
+test("3B auth hardening pure: cookie scope, logout verdict, reset token", () => {
+  const broad = cookieScopeFindings(
+    ["lab_session=x; Domain=example.com; Path=/; Secure; HttpOnly"],
+    "lab.example.com", "https://lab.example.com/");
+  assert.ok(broad.findings.some((f) => f.checkId === "auth.cookie.domain-scope"));
+  assert.ok(broad.findings.some((f) => f.checkId === "auth.cookie.path-scope"));
+  const scoped = cookieScopeFindings(
+    ["lab_session=x; Path=/lab; Secure; HttpOnly"],
+    "lab.example.com", "https://lab.example.com/");
+  assert.equal(scoped.findings.length, 0);
+  assert.equal(logoutDecision({ before: { status: 200, hash: "a" },
+    after: { status: 200, hash: "a" } }).verdict, "probable");
+  assert.equal(logoutDecision({ before: { status: 200, hash: "a" },
+    after: { status: 401, hash: "b" } }).verdict, "clean");
+  assert.equal(logoutDecision({ before: { status: 401, hash: "a" },
+    after: { status: 401, hash: "a" } }).verdict, "inconclusive");
+  const weak = analyzeResetToken("12345678");
+  assert.equal(weak.verdict, "probable-weak");
+  assert.ok(!JSON.stringify(weak).includes("12345678"));
+  const strong = analyzeResetToken("k9Xv2Qm8Zp4Lw7Rt3Ys6Nb1Cd5Fg0Hj");
+  assert.equal(strong.verdict, "no-weak-pattern");
+});
+
+test("3B API fuzz decisions + bounded plan", () => {
+  assert.equal(typeConfusionDecision({ param: "id", declaredType: "integer", status: 500 }).verdict, "probable");
+  assert.equal(typeConfusionDecision({ param: "id", declaredType: "integer", status: 400 }).verdict, "clean");
+  assert.equal(typeConfusionDecision({ param: "id", declaredType: "integer", status: 200 }).verdict, "inconclusive");
+  assert.equal(massAssignmentDecision({ status: 200, body: '{"bfc_probe":true}' }).verdict, "probable");
+  assert.equal(massAssignmentDecision({ status: 200, body: '{"id":1}' }).verdict, "clean");
+  assert.equal(methodTamperingDecision({ allowHeader: "GET, PUT, DELETE, TRACE", optionsStatus: 204, headStatus: 200 }).verdict, "probable");
+  assert.equal(methodTamperingDecision({ allowHeader: "GET, HEAD, OPTIONS", optionsStatus: 204, headStatus: 200 }).verdict, "clean");
+  const plan = buildApiFuzzPlan({
+    operations: [{ method: "get", pathTemplate: "/api/item", url: "https://lab.example.com/api/item?id=1",
+      params: [{ name: "id", in: "query", type: "integer" }] }],
+    seedUrls: ["https://lab.example.com/api/item?id=1"],
+    massAssignmentUrl: "https://lab.example.com/api/profile",
+    massAssignmentPost: false, // no POST opt-in -> no mass-assignment probe
+  });
+  assert.ok(plan.some((p) => p.kind === "type-confusion"));
+  assert.ok(!plan.some((p) => p.kind === "mass-assignment"));
+  assert.ok(plan.length <= 10);
+});
+
+test("3B canary token: signed, expiring, tamper-evident, hash-only storage shape", () => {
+  const secret = "test-secret";
+  const now = Date.now();
+  const { token, expiresAt } = mintCanaryToken(secret, now);
+  assert.equal(verifyCanaryToken(token, secret, now).ok, true);
+  assert.equal(verifyCanaryToken(token, "wrong-secret", now).ok, false);
+  assert.equal(verifyCanaryToken(token, secret, now + CANARY_TTL_MS + 1000).expired, true);
+  const tampered = token.replace(/.$/, token.endsWith("0") ? "1" : "0");
+  assert.equal(verifyCanaryToken(tampered, secret, now).ok, false);
+  assert.match(hashCanaryToken(token), /^[a-f0-9]{64}$/);
+  assert.ok(Date.parse(expiresAt) - now <= CANARY_TTL_MS);
+});
+
+// Mock 3B site with vulnerable/fixed twins for every new check.
+function mock3B({ vuln = true } = {}) {
+  const calls = [];
+  const comments = [];
+  let revoked = false;
+  let canaryHit = false;
+  const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  const page = (body, status = 200, headers = {}) => ({
+    status, body, size: body.length, contentType: "text/html",
+    headers: new Headers(headers),
+  });
+  const json = (obj, status = 200, headers = {}) => {
+    const body = JSON.stringify(obj);
+    return { status, body, size: body.length, contentType: "application/json",
+      headers: new Headers(headers) };
+  };
+  const fetcher = async (url, opts = {}) => {
+    calls.push(`${opts.method || "GET"} ${url}`);
+    const u = new URL(url);
+    const p = u.pathname;
+    const user = opts.headers?.["x-lab-user"];
+    if (p === "/lab")
+      return page(`<html><body><a href="/lab/comment">c</a>` +
+        `<script src="/lab/dom-fixture.js"></script>` +
+        `<a href="/lab/fetch?url=https://example.com/">f</a></body></html>`);
+    if (p === "/lab/comment") {
+      const comment = u.searchParams.get("comment");
+      if (comment) comments.push(comment);
+      if (opts.method === "POST" && opts.body)
+        comments.push(new URLSearchParams(opts.body).get("comment"));
+      return page(`<html><body><form method="get" action="/lab/comment">` +
+        `<input name="comment"></form><ul>${comments.map((c) =>
+          `<li>${vuln ? c : esc(c)}</li>`).join("")}</ul></body></html>`);
+    }
+    if (p === "/lab/dom-fixture.js")
+      return { status: 200, size: 80, contentType: "text/javascript",
+        headers: new Headers(),
+        body: vuln
+          ? "var q = location.hash; el.innerHTML = q;"
+          : "var q = location.hash; el.textContent = q;" };
+    if (p === "/lab/protected") {
+      if (!user || revoked) return page("<html><body>Login required</body></html>", 401);
+      return page(`<html><body>Fake account page for ${user}, identical body.</body></html>`,
+        200, { "set-cookie": vuln
+          ? "lab_session=x; Domain=example.com; Path=/; Secure; HttpOnly"
+          : "lab_session=x; Path=/lab; Secure; HttpOnly" });
+    }
+    if (p === "/lab/logout") {
+      if (!vuln) revoked = true;
+      return page("<html><body>Logged out</body></html>");
+    }
+    if (p === "/lab/api/item") {
+      if (opts.method === "OPTIONS")
+        return { status: 204, body: "", size: 0, contentType: "text/plain",
+          headers: new Headers({ allow: vuln ? "GET, HEAD, OPTIONS, PUT, DELETE, TRACE" : "GET, HEAD, OPTIONS" }) };
+      if (opts.method === "HEAD")
+        return { status: 200, body: "", size: 0, contentType: "application/json", headers: new Headers() };
+      const id = u.searchParams.get("id") || "1";
+      if (!/^\d+$/.test(id))
+        return vuln ? json({ error: "TypeError at ItemHandler.run (item.js:42:13)" }, 500)
+          : json({ error: "id must be an integer" }, 400);
+      return json({ id: Number(id) });
+    }
+    if (p === "/lab/api/profile" && opts.method === "POST") {
+      const body = JSON.parse(opts.body || "{}");
+      return json(vuln ? { id: 1, ...body } : { id: 1, name: "Fake" });
+    }
+    if (p === "/lab/fetch") {
+      const target = u.searchParams.get("url") || "";
+      if (vuln && target.includes("/api/canary/")) canaryHit = true;
+      return page("<html><body>Fetched (blind).</body></html>");
+    }
+    return page("<html><body>Not found</body></html>", 404);
+  };
+  const canary = {
+    create: async () => ({
+      url: "https://canary.example.net/api/canary/abc",
+      poll: async () => ({ hit: canaryHit, hitAt: canaryHit ? new Date().toISOString() : null }),
+    }),
+  };
+  return { fetcher, calls, canary };
+}
+
+const OPTS_3B = {
+  planner: "baseline", limits: { minIntervalMs: 0 },
+  authA: "x-lab-user: alice",
+  checks: { storedXss: true, domXss: true, authHardening: true,
+    logoutInvalidation: true, apiFuzz: true, massAssignmentPost: true,
+    blindSsrf: true },
+  storedXss: { submitUrl: "https://lab.example.com/lab/comment", param: "comment",
+    listingUrl: "https://lab.example.com/lab/comment", method: "GET" },
+  logoutUrl: "https://lab.example.com/lab/logout",
+  protectedUrl: "https://lab.example.com/lab/protected",
+  resetTokenSample: "12345678",
+  apiOperations: [{ method: "get", pathTemplate: "/lab/api/item",
+    url: "https://lab.example.com/lab/api/item?id=1",
+    params: [{ name: "id", in: "query", type: "integer" }] }],
+  massAssignmentUrl: "https://lab.example.com/lab/api/profile",
+  canaryPollDelayMs: 0,
+};
+
+test("3B engine: vulnerable twins found across all five checks", async () => {
+  const { fetcher, calls, canary } = mock3B({ vuln: true });
+  const report = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher, canary, ...OPTS_3B,
+  });
+  const ids = report.findings.map((f) => f.checkId);
+  for (const id of ["tier2.xss.stored", "dom.xss.candidate",
+    "auth.cookie.domain-scope", "auth.logout.not-invalidated",
+    "auth.reset-token.weak-pattern", "tier2.api.type-confusion",
+    "tier2.api.method-tampering", "tier2.api.mass-assignment",
+    "tier2.ssrf.blind"])
+    assert.ok(ids.includes(id), `missing ${id}: ${ids.join(",")}`);
+  const stored = report.findings.find((f) => f.checkId === "tier2.xss.stored");
+  assert.equal(stored.confidence, "confirmed");
+  assert.match(stored.evidence, /CLEANUP/);
+  const ssrf = report.findings.find((f) => f.checkId === "tier2.ssrf.blind");
+  assert.equal(ssrf.confidence, "confirmed");
+  // Reset token value + auth value never in report; logout fetched
+  // exactly once via the documented exception.
+  assert.ok(!JSON.stringify(report).includes("12345678"));
+  assert.equal(calls.filter((c) => c.includes("/lab/logout")).length, 1);
+  assert.ok(report.requestsUsed <= TIER2_LIMITS.maxRequests);
+});
+
+test("3B engine: fixed twins clean", async () => {
+  const { fetcher, canary } = mock3B({ vuln: false });
+  const report = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher, canary,
+    ...OPTS_3B, resetTokenSample: "k9Xv2Qm8Zp4Lw7Rt3Ys6Nb1Cd5Fg0Hj",
+  });
+  const ids = report.findings.map((f) => f.checkId);
+  for (const id of ["tier2.xss.stored", "dom.xss.candidate",
+    "auth.cookie.domain-scope", "auth.logout.not-invalidated",
+    "auth.reset-token.weak-pattern", "tier2.api.type-confusion",
+    "tier2.api.method-tampering", "tier2.api.mass-assignment",
+    "tier2.ssrf.blind"])
+    assert.ok(!ids.includes(id), `unexpected ${id} on fixed twins`);
+});
+
+test("3B opt-in defaults off: zero 3B requests, POST gates enforced", async () => {
+  const { fetcher, calls, canary } = mock3B({ vuln: true });
+  const report = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher, canary,
+    planner: "baseline", limits: { minIntervalMs: 0 },
+    // No checks opt-in at all, but configs supplied: still off.
+    storedXss: OPTS_3B.storedXss, logoutUrl: OPTS_3B.logoutUrl,
+    protectedUrl: OPTS_3B.protectedUrl, apiOperations: OPTS_3B.apiOperations,
+    massAssignmentUrl: OPTS_3B.massAssignmentUrl,
+  });
+  assert.ok(!calls.some((c) => c.includes("/lab/logout")));
+  assert.ok(!calls.some((c) => c.startsWith("POST")));
+  assert.ok(!report.findings.some((f) => f.checkId.startsWith("tier2.xss.stored")));
+  // Stored-XSS POST without its separate opt-in: refused in coverage.
+  const post = mock3B({ vuln: true });
+  const postReport = await runTier2("https://lab.example.com/lab", {
+    verification: T2_VERIFIED, fetcher: post.fetcher,
+    planner: "baseline", limits: { minIntervalMs: 0 },
+    checks: { storedXss: true }, // storedXssPost NOT set
+    storedXss: { ...OPTS_3B.storedXss, method: "POST" },
+  });
+  assert.ok(!post.calls.some((c) => c.startsWith("POST")));
+  assert.ok(postReport.coverage.some((c) => /storedXssPost opt-in/.test(c)));
+});
+
+test("3B scope denial: unverified host denied before any 3B fetch", async () => {
+  let fetched = 0;
+  await assert.rejects(
+    runTier2("https://lab.example.com/lab", {
+      verification: null,
+      fetcher: async () => { fetched++; throw new Error("must not fetch"); },
+      ...OPTS_3B,
+    }),
+    (e) => e.status === 403);
+  assert.equal(fetched, 0);
 });

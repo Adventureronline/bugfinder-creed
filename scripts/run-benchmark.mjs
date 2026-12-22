@@ -18,7 +18,17 @@ try {
   juice = await runJuiceBenchmark(origin);
   juice.version = "OWASP Juice Shop v20.5.0 (official GitHub release, node24 linux x64, operator-started locally)";
 } catch (e) {
-  juice = {
+  // Preserve a previous real Juice Shop run rather than erasing it
+  // when the local instance is not running this time (Phase 3B
+  // fixture-only regeneration must not destroy 3A evidence).
+  let previous = null;
+  try {
+    previous = JSON.parse(readFileSync(new URL("../lib/benchmark-metrics.json", import.meta.url), "utf8")).juice;
+  } catch {}
+  juice = previous?.counts ? {
+    ...previous,
+    preservedNote: `Juice Shop not reachable at ${origin} during this regeneration (${e.message}); previous local run preserved verbatim. Re-run with Juice Shop up to refresh.`,
+  } : {
     kind: "juice-shop-local", origin, status: "not-run",
     reason: `Juice Shop not reachable at ${origin} (${e.message}). Start the official release locally (node build/app) and re-run npm run benchmark.`,
   };
@@ -29,7 +39,12 @@ const juiceLabelled = juice.findings
   ? juice.findings.map((f) => ({ checkId: f.checkId, confidence: f.confidence,
       probability: f.probability, label: 1, source: "juice-shop" }))
   : [];
-const allLabelled = [...fixture.labelledFindings, ...juiceLabelled, ...fpHunt.labelledFindings];
+// lib/fp-hunt.json may be the trimmed post-push copy (labelledFindings
+// removed, count kept). Then calibration cannot be recomputed from
+// raw labels — preserve the previous calibration section verbatim
+// instead of fabricating or crashing.
+const fpLabelled = Array.isArray(fpHunt.labelledFindings) ? fpHunt.labelledFindings : null;
+const allLabelled = [...fixture.labelledFindings, ...juiceLabelled, ...(fpLabelled || [])];
 // Deterministic shuffle so the every-3rd held-out split is not source-pure.
 let seed = 42;
 const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
@@ -49,11 +64,24 @@ const metrics = {
       ({ site, reportId, findings, adjudication })),
     limits: fpHunt.limits,
   },
-  calibration: {
+  calibration: fpLabelled ? {
     allFindings: evaluateCalibration(shuffled),
     actionableProbableConfirmed: evaluateCalibration(actionable),
     note: "All-findings set is dominated by informational hygiene TPs (high base rate); the probable+confirmed subset is the actionable calibration picture. Neither ships a recalibration layer at current negative counts — see decision fields.",
-  },
+  } : (() => {
+    let previous = null;
+    try {
+      previous = JSON.parse(readFileSync(new URL("../lib/benchmark-metrics.json", import.meta.url), "utf8")).calibration;
+    } catch {}
+    return previous ? {
+      ...previous,
+      preservedNote: "fp-hunt labelledFindings trimmed from lib/fp-hunt.json after push; calibration preserved verbatim from the Phase 3A run (fixture/juice sections above are freshly regenerated).",
+    } : {
+      allFindings: evaluateCalibration(shuffled),
+      actionableProbableConfirmed: evaluateCalibration(actionable),
+      note: "Computed without FP-hunt labels (trimmed file); fixture+juice only.",
+    };
+  })(),
 };
 writeFileSync(new URL("../lib/benchmark-metrics.json", import.meta.url),
   JSON.stringify(metrics, null, 1) + "\n");

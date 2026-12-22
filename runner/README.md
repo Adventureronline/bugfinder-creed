@@ -107,9 +107,9 @@ the exact target host even under a wildcard program scope.
 Checks are the hosted Tier 2 set: bounded crawl, reflected-XSS canary,
 SQLi differential (no extraction), open-redirect proof, exposed-file
 checks (contents never stored), directory-listing/verbose-error.
-GET only (one documented exception below), no script payloads, hard
-request/rate/time budgets, stop after repeated 5xx. Tier 3 techniques
-do not exist here.
+GET only (documented opt-in POST exceptions below), no script payloads,
+hard request/rate/time budgets, stop after repeated 5xx. Tier 3
+techniques do not exist here.
 
 ### Phase 2B advanced options (authenticated + API)
 
@@ -143,6 +143,43 @@ node runner/run.mjs --program programs/<program>.json \
   cap 4 GETs, no credentials sent.
 - `--rate-limit [--rate-limit-path /path]`: opt-in only (default off);
   ≤20 GETs to a harmless path, stops on 429/5xx.
+
+### Phase 3B deeper checks (all opt-in, default off)
+
+```bash
+node runner/run.mjs --program programs/<program>.json \
+  --target https://app.example.com/ \
+  --stored-xss --dom-xss --auth-hardening \
+  --logout-url https://app.example.com/logout \
+  --protected-url https://app.example.com/account \
+  --openapi spec.json --api-fuzz \
+  --mass-assignment-url https://app.example.com/api/profile --mass-assignment-post \
+  --blind-ssrf --canary-base https://bugfinder-creed.vercel.app \
+  --confirm --i-have-authorization
+```
+
+- `--stored-xss [--stored-submit-url … --stored-listing-url … --stored-param comment]`:
+  non-script canary submit (≤2) + listing re-fetch; confirmed only if
+  persisted unescaped; cleanup guidance in the finding.
+  `--stored-xss-post` separately allows POST forms (state-changing).
+- `--dom-xss`: static source→sink analysis on ≤3 same-host bundles
+  (candidate only, nothing executed).
+- `--auth-hardening`: session-cookie Domain/Path scope; optional
+  reset-token sample via env `BFC_RESET_TOKEN_SAMPLE` (pattern only,
+  value never stored or written to outputs).
+- `--logout-url` (+ `--protected-url`, needs Account A auth):
+  logout-invalidation check — the **single denylist exception**, for
+  that exact user-supplied URL only. Your test session will log out.
+- `--api-fuzz`: type-confusion + OPTIONS/HEAD probes derived from
+  `--openapi` operations/seeds (≤10 requests).
+  `--mass-assignment-url` + `--mass-assignment-post`: one harmless
+  `bfc_probe:true` POST to the designated endpoint (separate opt-in;
+  no privileged field is ever sent).
+- `--blind-ssrf --canary-base <origin>`: signed canary tokens are
+  minted/polled via that deployment's `/api/canary/*` endpoints and
+  injected into URL-like params (cap 3). A recorded hit confirms
+  server-side fetching. The canary returns fixed text; only hashes
+  are stored server-side.
 
 ### Optional curated Nuclei (`--nuclei`)
 

@@ -33,6 +33,23 @@ export default function Tier2() {
   const [checkCorsDeep, setCheckCorsDeep] = useState(false);
   const [checkRateLimit, setCheckRateLimit] = useState(false);
   const [rateLimitPath, setRateLimitPath] = useState("");
+  // Phase 3B advanced state (all opt-in, default off)
+  const [apiOperations, setApiOperations] = useState([]);
+  const [checkStoredXss, setCheckStoredXss] = useState(false);
+  const [storedXssPost, setStoredXssPost] = useState(false);
+  const [storedSubmit, setStoredSubmit] = useState("");
+  const [storedListing, setStoredListing] = useState("");
+  const [storedParam, setStoredParam] = useState("comment");
+  const [checkDomXss, setCheckDomXss] = useState(false);
+  const [checkAuthHardening, setCheckAuthHardening] = useState(false);
+  const [checkLogout, setCheckLogout] = useState(false);
+  const [logoutPath, setLogoutPath] = useState("");
+  const [protectedPath, setProtectedPath] = useState("");
+  const [resetToken, setResetToken] = useState("");
+  const [checkApiFuzz, setCheckApiFuzz] = useState(false);
+  const [massAssignPost, setMassAssignPost] = useState(false);
+  const [massAssignPath, setMassAssignPath] = useState("");
+  const [checkBlindSsrf, setCheckBlindSsrf] = useState(false);
   const timer = useRef(null);
   useEffect(() => () => clearInterval(timer.current), []);
 
@@ -51,6 +68,8 @@ export default function Tier2() {
         : parseOpenApi(text, { host, baseUrl: url.trim() ? (/^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`) : null });
       if (!parsed.ok) { setSeedInfo(`${kind.toUpperCase()} import failed: ${parsed.error}`); return; }
       setSeeds((prev) => [...prev, ...parsed.seeds].slice(0, 50));
+      if (parsed.operations?.length)
+        setApiOperations((prev) => [...prev, ...parsed.operations].slice(0, 50));
       const st = parsed.stats;
       setSeedInfo(`${kind.toUpperCase()} parsed in your browser: ${parsed.seeds.length} seed(s) kept` +
         `${st.nonGetDropped ? `, ${st.nonGetDropped} non-GET dropped` : ""}` +
@@ -75,7 +94,19 @@ export default function Tier2() {
       ...(seeds.length ? { seeds } : {}),
       ...(authA.trim() ? { authA: authA.trim() } : {}),
       ...(authB.trim() ? { authB: authB.trim() } : {}),
-      checks: { idor: checkIdor, graphql: checkGraphql, corsDeep: checkCorsDeep, rateLimit: checkRateLimit },
+      checks: { idor: checkIdor, graphql: checkGraphql, corsDeep: checkCorsDeep, rateLimit: checkRateLimit,
+        storedXss: checkStoredXss, storedXssPost, domXss: checkDomXss,
+        authHardening: checkAuthHardening, logoutInvalidation: checkLogout,
+        apiFuzz: checkApiFuzz, massAssignmentPost: massAssignPost, blindSsrf: checkBlindSsrf },
+      ...(apiOperations.length ? { apiOperations } : {}),
+      ...(checkStoredXss && storedSubmit.trim() ? { storedXss: {
+        submitUrl: abs(storedSubmit), param: storedParam.trim() || "comment",
+        method: storedXssPost ? "POST" : "GET",
+        ...(storedListing.trim() ? { listingUrl: abs(storedListing) } : {}) } } : {}),
+      ...(checkLogout && logoutPath.trim() ? { logoutUrl: abs(logoutPath) } : {}),
+      ...(protectedPath.trim() ? { protectedUrl: abs(protectedPath) } : {}),
+      ...(checkAuthHardening && resetToken.trim() ? { resetTokenSample: resetToken.trim() } : {}),
+      ...(checkApiFuzz && massAssignPath.trim() ? { massAssignmentUrl: abs(massAssignPath) } : {}),
       ...(checkIdor && idorAUrl.trim() && idorBUrl.trim()
         ? { idorObjects: [{ aUrl: abs(idorAUrl), bUrl: abs(idorBUrl) }] } : {}),
       ...(checkGraphql && graphqlPath.trim() ? { graphqlUrl: abs(graphqlPath) } : {}),
@@ -96,7 +127,7 @@ export default function Tier2() {
   return (<div>
     <p className="badge conf-confirmed">Tier 2 · active · verified hosts only</p>
     <h1 style={{ fontSize: 40 }}>Active checks, behind the gate</h1>
-    <p className="lede">Bounded crawl (same exact host, ≤25 pages), reflected-XSS canary, SQLi differential, open-redirect proof and exposed-file checks — GET only, ≤120 requests, every request re-checked against the scope gate. The host must be <a href="/verify">ownership-verified</a> first; unverified hosts are denied before a single request is sent.</p>
+    <p className="lede">Bounded crawl (same exact host, ≤25 pages), reflected-XSS canary, SQLi differential, open-redirect proof and exposed-file checks — GET only except documented opt-in POSTs in Advanced, ≤120 requests, every request re-checked against the scope gate. The host must be <a href="/verify">ownership-verified</a> first; unverified hosts are denied before a single request is sent.</p>
     <form className="scanbox" onSubmit={run}>
       <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://your-verified-host.example/lab" aria-label="Verified-host URL for Tier 2" required />
       <button disabled={busy}>{busy ? `Running… ${elapsed}s` : "Run Tier 2"}</button>
@@ -150,6 +181,47 @@ export default function Tier2() {
         <strong>Rate-limit presence</strong> (opt-in) — up to 20 GETs to a harmless path, stops on 429/5xx</label></p>
       {checkRateLimit && <label className="small">Harmless path for rate-limit probe (default: target URL)
         <input value={rateLimitPath} onChange={(e) => setRateLimitPath(e.target.value)} style={fieldStyle} placeholder="/lab" /></label>}
+      <hr />
+      <p className="muted small"><strong>Phase 3B deeper checks</strong> — every one opt-in, default off, same scope gate and budgets.</p>
+      <p className="small"><label><input type="checkbox" checked={checkStoredXss} onChange={(e) => setCheckStoredXss(e.target.checked)} />{" "}
+        <strong>Stored XSS</strong> — submit a non-script canary (≤2), re-fetch the listing page, confirmed only if it persisted unescaped. Cleanup guidance included.</label></p>
+      {checkStoredXss && <div>
+        <div className="grid">
+          <label className="small">Submit URL (blank = discover comment form in crawl)
+            <input value={storedSubmit} onChange={(e) => setStoredSubmit(e.target.value)} style={fieldStyle} placeholder="/lab/comment" /></label>
+          <label className="small">Listing URL (default: submit URL / form page)
+            <input value={storedListing} onChange={(e) => setStoredListing(e.target.value)} style={fieldStyle} placeholder="/lab/comment" /></label>
+          <label className="small">Parameter
+            <input value={storedParam} onChange={(e) => setStoredParam(e.target.value)} style={fieldStyle} placeholder="comment" /></label>
+        </div>
+        <p className="small"><label><input type="checkbox" checked={storedXssPost} onChange={(e) => setStoredXssPost(e.target.checked)} />{" "}
+          Allow POST form submission (state-changing; separate opt-in)</label></p>
+      </div>}
+      <p className="small"><label><input type="checkbox" checked={checkDomXss} onChange={(e) => setCheckDomXss(e.target.checked)} />{" "}
+        <strong>DOM XSS static analysis</strong> — source→sink tracing in ≤3 same-host bundles (candidate only, nothing executed)</label></p>
+      <p className="small"><label><input type="checkbox" checked={checkAuthHardening} onChange={(e) => setCheckAuthHardening(e.target.checked)} />{" "}
+        <strong>Auth hardening</strong> — session-cookie Domain/Path scope, optional reset-token sample pattern (value never stored)</label></p>
+      {checkAuthHardening && <label className="small">Sample password-reset token (optional; analysed in memory, never stored/reported)
+        <input value={resetToken} onChange={(e) => setResetToken(e.target.value)} style={fieldStyle}
+          autoComplete="off" spellCheck={false} placeholder="paste one sample token from your own test account" /></label>}
+      <p className="small"><label><input type="checkbox" checked={checkLogout} onChange={(e) => setCheckLogout(e.target.checked)} />{" "}
+        <strong>Logout invalidation</strong> — fetch protected page with Account A auth, hit your logout URL once (the single denylist exception), re-fetch. Your test session will be logged out.</label></p>
+      {checkLogout && <div className="grid">
+        <label className="small">Logout URL (explicit, yours)
+          <input value={logoutPath} onChange={(e) => setLogoutPath(e.target.value)} style={fieldStyle} placeholder="/lab/logout" /></label>
+        <label className="small">Protected URL (default: target URL)
+          <input value={protectedPath} onChange={(e) => setProtectedPath(e.target.value)} style={fieldStyle} placeholder="/lab/protected" /></label>
+      </div>}
+      <p className="small"><label><input type="checkbox" checked={checkApiFuzz} onChange={(e) => setCheckApiFuzz(e.target.checked)} />{" "}
+        <strong>API schema fuzzing</strong> — type confusion + OPTIONS/HEAD method check from your OpenAPI spec/seeds (≤10 requests)</label></p>
+      {checkApiFuzz && <div>
+        <label className="small">Mass-assignment designated endpoint (optional)
+          <input value={massAssignPath} onChange={(e) => setMassAssignPath(e.target.value)} style={fieldStyle} placeholder="/lab/api/profile" /></label>
+        <p className="small"><label><input type="checkbox" checked={massAssignPost} onChange={(e) => setMassAssignPost(e.target.checked)} />{" "}
+          Allow mass-assignment POST with one harmless field (<span className="mono">bfc_probe:true</span>; separate opt-in)</label></p>
+      </div>}
+      <p className="small"><label><input type="checkbox" checked={checkBlindSsrf} onChange={(e) => setCheckBlindSsrf(e.target.checked)} />{" "}
+        <strong>Blind SSRF canary</strong> — inject our signed canary URL into URL-like params (≤3); a recorded hit confirms server-side fetching</label></p>
     </details>
     {busy && <div className="progress" role="status"><strong>Actively checking {url}</strong>
       <div className="muted small">Crawling, then canary/differential/redirect/exposed-file probes with ≥200ms spacing. Budget ≤120 requests / ≤90s — this bar is elapsed time, not a made-up percentage.</div>
@@ -157,7 +229,7 @@ export default function Tier2() {
     {err && <div className="err" role="alert">{err}
       {reasons.length > 0 && <ul>{reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
       {reasons.length > 0 && <p>Verify ownership at <a href="/verify">/verify</a>, then retry.</p>}</div>}
-    <p className="muted small">Try it on our own verified host: <span className="mono">https://bugfinder-creed.vercel.app/lab</span> — the <a href="/lab">lab fixtures</a> are deliberately vulnerable fake pages with fixed twins, so confirmed findings there are expected and labelled. Rate limit 3 runs/hour/IP, 10-minute per-host cooldown. No POST forms, no JavaScript execution, no exploitation, no data extraction — ever. (Single exception: the opt-in fixed read-only GraphQL introspection query.)</p>
+    <p className="muted small">Try it on our own verified host: <span className="mono">https://bugfinder-creed.vercel.app/lab</span> — the <a href="/lab">lab fixtures</a> are deliberately vulnerable fake pages with fixed twins, so confirmed findings there are expected and labelled. Rate limit 3 runs/hour/IP, 10-minute per-host cooldown. No JavaScript execution, no exploitation, no data extraction — ever. POSTs happen only behind separate opt-ins (GraphQL introspection query, stored-XSS form, mass-assignment probe).</p>
     {report && <Tier2Report report={report} />}
   </div>);
 }

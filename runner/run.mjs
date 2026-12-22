@@ -39,7 +39,9 @@ export const RUNNER_VERSION = "runner-0.1.0";
 
 export function parseArgs(argv) {
   const args = { planner: undefined, nuclei: false, confirm: false, authorized: false,
-    authAHeaders: [], authBHeaders: [], graphql: false, corsDeep: false, rateLimit: false };
+    authAHeaders: [], authBHeaders: [], graphql: false, corsDeep: false, rateLimit: false,
+    storedXss: false, storedXssPost: false, domXss: false, authHardening: false,
+    logoutInvalidation: false, apiFuzz: false, massAssignmentPost: false, blindSsrf: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--program") args.program = argv[++i];
@@ -57,6 +59,20 @@ export function parseArgs(argv) {
     else if (a === "--cors-deep") args.corsDeep = true;
     else if (a === "--rate-limit") args.rateLimit = true;
     else if (a === "--rate-limit-path") { args.rateLimit = true; args.rateLimitPath = argv[++i]; }
+    else if (a === "--stored-xss") args.storedXss = true;
+    else if (a === "--stored-xss-post") { args.storedXss = true; args.storedXssPost = true; }
+    else if (a === "--stored-submit-url") { args.storedXss = true; args.storedSubmitUrl = argv[++i]; }
+    else if (a === "--stored-listing-url") args.storedListingUrl = argv[++i];
+    else if (a === "--stored-param") args.storedParam = argv[++i];
+    else if (a === "--dom-xss") args.domXss = true;
+    else if (a === "--auth-hardening") args.authHardening = true;
+    else if (a === "--logout-url") { args.logoutInvalidation = true; args.logoutUrl = argv[++i]; }
+    else if (a === "--protected-url") args.protectedUrl = argv[++i];
+    else if (a === "--api-fuzz") args.apiFuzz = true;
+    else if (a === "--mass-assignment-url") { args.apiFuzz = true; args.massAssignmentUrl = argv[++i]; }
+    else if (a === "--mass-assignment-post") { args.apiFuzz = true; args.massAssignmentPost = true; }
+    else if (a === "--blind-ssrf") args.blindSsrf = true;
+    else if (a === "--canary-base") { args.blindSsrf = true; args.canaryBase = argv[++i]; }
     else if (a === "--nuclei") args.nuclei = true;
     else if (a === "--confirm") args.confirm = true;
     else if (a === "--i-have-authorization") args.authorized = true;
@@ -91,6 +107,26 @@ Options:
   --rate-limit [--rate-limit-path /path]
                             Opt-in rate-limit presence probe (<=20 GETs, stops
                             on 429/5xx). Default OFF.
+  --stored-xss [--stored-submit-url <url> --stored-listing-url <url> --stored-param comment]
+                            Stored-XSS canary submit + listing re-fetch (<=2).
+                            --stored-xss-post additionally allows POST forms
+                            (state-changing, separate opt-in).
+  --dom-xss                 DOM XSS static source->sink analysis on <=3
+                            same-host bundles (candidate only, no execution)
+  --auth-hardening          Session-cookie Domain/Path scope (+ reset-token
+                            sample via env BFC_RESET_TOKEN_SAMPLE, never stored)
+  --logout-url <url> [--protected-url <url>]
+                            Logout-invalidation check: the ONE denylist
+                            exception, exact user-supplied URL only, needs
+                            Account A auth. Your test session will log out.
+  --api-fuzz                Type-confusion + OPTIONS/HEAD probes from
+                            --openapi operations/seeds (<=10 requests)
+  --mass-assignment-url <url> --mass-assignment-post
+                            One harmless-field (bfc_probe:true) POST to the
+                            designated endpoint (separate opt-in)
+  --blind-ssrf --canary-base https://bugfinder-creed.vercel.app
+                            Inject signed canary URLs into URL-like params;
+                            tokens minted/polled via the canary deployment
   --nuclei                  Also run curated Nuclei templates IF a nuclei binary is
                             already installed (never downloaded; candidates only)
   --confirm                 Actually run (default is dry-run: plan only, 0 requests)
@@ -180,8 +216,21 @@ export async function runRunner(opts = {}) {
   const checks = {
     idor: wantIdor, graphql: opts.graphql === true,
     corsDeep: opts.corsDeep === true, rateLimit: opts.rateLimit === true,
+    storedXss: opts.storedXss === true, storedXssPost: opts.storedXssPost === true,
+    domXss: opts.domXss === true, authHardening: opts.authHardening === true,
+    logoutInvalidation: opts.logoutInvalidation === true,
+    apiFuzz: opts.apiFuzz === true,
+    massAssignmentPost: opts.massAssignmentPost === true,
+    blindSsrf: opts.blindSsrf === true,
   };
+  if (checks.logoutInvalidation && !opts.logoutUrl)
+    refusals.push("Logout-invalidation check needs --logout-url <url> (explicit, yours).");
+  if (checks.logoutInvalidation && !authParsedA.names.length)
+    refusals.push("Logout-invalidation check needs Account A auth: set BFC_AUTH_A (preferred) or --auth-a-header.");
+  if (checks.blindSsrf && !opts.canaryBase && !opts.canary)
+    refusals.push("Blind-SSRF check needs --canary-base <deployment-origin> (tokens are minted/polled there).");
   let seeds = [];
+  let apiOperations = [];
   const seedNotes = [];
   const targetHost = (() => { try { return new URL(opts.target).hostname; } catch { return null; } })();
   for (const [kind, file, data] of [["har", opts.har, opts.harData], ["openapi", opts.openapi, opts.openapiData]]) {
@@ -196,6 +245,8 @@ export async function runRunner(opts = {}) {
       : parseOpenApi(text, { host: targetHost, baseUrl: opts.target });
     if (!parsed.ok) { refusals.push(`${kind} import failed: ${parsed.error}`); continue; }
     seeds = [...seeds, ...parsed.seeds].slice(0, 50);
+    if (parsed.operations?.length)
+      apiOperations = [...apiOperations, ...parsed.operations].slice(0, 50);
     seedNotes.push(`${kind}: ${parsed.seeds.length} seed(s) kept, ` +
       `${parsed.stats.nonGetDropped || 0} non-GET dropped, ${parsed.stats.offHostDropped || 0} off-host dropped, ` +
       `${parsed.stats.sensitiveParamsStripped || 0} credential param(s) stripped`);
@@ -280,6 +331,24 @@ export async function runRunner(opts = {}) {
     return { ok: true, exitCode: 0, dryRun: true, refusals, warnings, plan, auditLines };
   }
 
+  // Blind-SSRF canary client (Phase 3B): mint/poll via the canary
+  // deployment's signed endpoints. Injectable opts.canary for tests.
+  const canary = opts.canary || (checks.blindSsrf && opts.canaryBase ? {
+    create: async () => {
+      const base = String(opts.canaryBase).replace(/\/$/, "");
+      const r = await fetch(`${base}/api/canary/create`, { method: "POST",
+        signal: AbortSignal.timeout(10_000) });
+      if (!r.ok) throw new Error(`canary create HTTP ${r.status}`);
+      const data = await r.json();
+      return { url: data.url, poll: async () => {
+        const s = await fetch(`${base}/api/canary/${data.token}/status`,
+          { signal: AbortSignal.timeout(10_000) });
+        if (!s.ok) return { hit: false };
+        return s.json();
+      } };
+    },
+  } : null);
+
   // --- real run: same engine, program-scope decider ---
   const scopeDecider = (url) => decideProgramScope(url, program);
   const report = await runTier2(opts.target, {
@@ -299,6 +368,15 @@ export async function runRunner(opts = {}) {
     authA: authParsedA.headers, authB: authParsedB.headers,
     idorObjects: wantIdor ? [{ aUrl: opts.idorAUrl, bUrl: opts.idorBUrl }] : [],
     graphqlUrl: opts.graphqlPath, rateLimitUrl: opts.rateLimitPath,
+    storedXss: opts.storedSubmitUrl ? {
+      submitUrl: opts.storedSubmitUrl, listingUrl: opts.storedListingUrl,
+      param: opts.storedParam || "comment",
+      method: opts.storedXssPost ? "POST" : "GET",
+    } : undefined,
+    apiOperations, canary,
+    logoutUrl: opts.logoutUrl, protectedUrl: opts.protectedUrl,
+    massAssignmentUrl: opts.massAssignmentUrl,
+    resetTokenSample: env.BFC_RESET_TOKEN_SAMPLE || undefined,
   });
 
   // --- optional curated Nuclei (candidates only) ---

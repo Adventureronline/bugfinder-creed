@@ -4,6 +4,8 @@ import { latestVerification, effectiveStatus, audit, verificationConfigured } fr
 import { saveTier2Scan } from "../../../lib/store.js";
 import { parseAuthHeaders } from "../../../lib/auth-headers.js";
 import { apiJson, requestId, clientIp, rateLimitInfo } from "../../../lib/api-helpers.js";
+import { mintCanaryToken, hashCanaryToken, canaryConfigured } from "../../../lib/canary.js";
+import { getCanaryStatus, canaryStoreConfigured } from "../../../lib/canary-store.js";
 export const runtime = "nodejs";
 export const maxDuration = 120;
 // Tier 2 active checks: scope gate first, always. Without DATABASE_URL
@@ -66,16 +68,60 @@ export async function POST(req) {
     graphql: body.checks?.graphql === true,
     corsDeep: body.checks?.corsDeep === true,
     rateLimit: body.checks?.rateLimit === true, // opt-in only
+    // Phase 3B opt-ins (all default off; POSTs behind separate flags)
+    storedXss: body.checks?.storedXss === true,
+    storedXssPost: body.checks?.storedXssPost === true,
+    domXss: body.checks?.domXss === true,
+    authHardening: body.checks?.authHardening === true,
+    logoutInvalidation: body.checks?.logoutInvalidation === true,
+    apiFuzz: body.checks?.apiFuzz === true,
+    massAssignmentPost: body.checks?.massAssignmentPost === true,
+    blindSsrf: body.checks?.blindSsrf === true,
   };
   const idorObjects = (Array.isArray(body.idorObjects) ? body.idorObjects : []).slice(0, 10)
     .map((pair) => ({ aUrl: String(pair?.aUrl || "").slice(0, 2048), bUrl: String(pair?.bUrl || "").slice(0, 2048) }));
   const pathOpt = (v) => typeof v === "string" && v ? v.slice(0, 2048) : undefined;
+  const storedXss = body.storedXss && typeof body.storedXss === "object" ? {
+    submitUrl: pathOpt(body.storedXss.submitUrl),
+    listingUrl: pathOpt(body.storedXss.listingUrl),
+    param: typeof body.storedXss.param === "string" ? body.storedXss.param.slice(0, 64) : undefined,
+    method: body.storedXss.method === "POST" ? "POST" : "GET",
+  } : undefined;
+  const apiOperations = (Array.isArray(body.apiOperations) ? body.apiOperations : [])
+    .slice(0, 50).map((op) => ({
+      method: "get", pathTemplate: String(op?.pathTemplate || "/").slice(0, 512),
+      url: String(op?.url || "").slice(0, 2048),
+      params: (Array.isArray(op?.params) ? op.params : []).slice(0, 20).map((p) => ({
+        name: String(p?.name || "").slice(0, 64), in: p?.in === "path" ? "path" : "query",
+        type: ["integer", "number", "boolean", "string"].includes(p?.type) ? p.type : null,
+      })),
+    })).filter((op) => op.url);
+  // Blind-SSRF canary service (Phase 3B): minted per parameter from
+  // this deployment's own signed endpoint. Without the operator
+  // secret/DB the engine reports the check as not configured.
+  const canary = checks.blindSsrf && canaryConfigured() && canaryStoreConfigured() ? {
+    create: async () => {
+      const { token } = mintCanaryToken(process.env.BFC_CANARY_SECRET);
+      const origin = new URL(req.url).origin;
+      return {
+        url: `${origin}/api/canary/${token}`,
+        poll: async () => (await getCanaryStatus(hashCanaryToken(token))) || { hit: false },
+      };
+    },
+  } : null;
   try {
     const report = await runTier2(body.url, {
       verification, auditFn: audit, planner, seeds,
       authA: authA.headers, authB: authB.headers, checks, idorObjects,
       graphqlUrl: pathOpt(body.graphqlUrl), corsUrl: pathOpt(body.corsUrl),
       rateLimitUrl: pathOpt(body.rateLimitUrl),
+      storedXss, apiOperations, canary,
+      logoutUrl: pathOpt(body.logoutUrl), protectedUrl: pathOpt(body.protectedUrl),
+      massAssignmentUrl: pathOpt(body.massAssignmentUrl),
+      // Sample reset token: memory-only, analysed for pattern, never
+      // logged/audited/persisted/echoed (report carries length only).
+      resetTokenSample: typeof body.resetTokenSample === "string"
+        ? body.resetTokenSample.slice(0, 512) : undefined,
     });
     const saved = await saveTier2Scan(report);
     return apiJson({

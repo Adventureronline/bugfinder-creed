@@ -59,8 +59,11 @@ export function Tier2Report({ report }) {
             {" "}<span className="muted">(requests so far: {t.requestsUsedAfter})</span></li>))}
       </ol></div> : null}
     {report.advanced && (report.advanced.idor?.length || report.advanced.graphql ||
-      report.advanced.corsDeep || report.advanced.rateLimit || report.advanced.seeds?.supplied) ? (
-      <div className="card"><h3>Advanced checks (Phase 2B)</h3>
+      report.advanced.corsDeep || report.advanced.rateLimit || report.advanced.seeds?.supplied ||
+      report.advanced.storedXss?.length || report.advanced.domXss?.length ||
+      report.advanced.authHardening || report.advanced.apiFuzz?.length ||
+      report.advanced.blindSsrf?.length) ? (
+      <div className="card"><h3>Advanced checks (Phase 2B/3B)</h3>
         {report.advanced.seeds?.supplied ? <p className="muted small">Seeds: {report.advanced.seeds.supplied} supplied, {report.advanced.seeds.queued} queued, {report.advanced.seeds.dropped} dropped (never fetched).</p> : null}
         {(report.advanced.auth?.aHeaderNames?.length || report.advanced.auth?.bHeaderNames?.length) ?
           <p className="muted small">Test-account headers used (names only, values never stored): A [{report.advanced.auth.aHeaderNames.join(", ")}] · B [{report.advanced.auth.bHeaderNames.join(", ")}]</p> : null}
@@ -71,6 +74,19 @@ export function Tier2Report({ report }) {
         {report.advanced.graphql ? <p className="muted small">GraphQL introspection <span className="mono">{report.advanced.graphql.path}</span>: HTTP {report.advanced.graphql.status} → {report.advanced.graphql.verdict}{report.advanced.graphql.typeCount ? ` (${report.advanced.graphql.typeCount} types)` : ""}</p> : null}
         {report.advanced.corsDeep ? <p className="muted small">CORS deep probe <span className="mono">{report.advanced.corsDeep.path}</span>: {report.advanced.corsDeep.variants.length} Origin variant(s) → {report.advanced.corsDeep.verdict}</p> : null}
         {report.advanced.rateLimit ? <p className="muted small">Rate-limit probe <span className="mono">{report.advanced.rateLimit.path}</span>: {report.advanced.rateLimit.requests} request(s) [{report.advanced.rateLimit.statuses.join(", ")}] → {report.advanced.rateLimit.verdict}</p> : null}
+        {report.advanced.storedXss?.length ? <ul className="small">{report.advanced.storedXss.map((d, i) => (
+          <li key={i}>Stored XSS {d.method} <span className="mono">{d.submitPath}?{d.param}=</span> → listing <span className="mono">{d.listingPath}</span>: <strong>{d.verdict}</strong></li>))}</ul> : null}
+        {report.advanced.domXss?.length ? <ul className="small">{report.advanced.domXss.map((d, i) => (
+          <li key={i}>DOM XSS static analysis <span className="mono">{d.path}</span>: {d.flows} source→sink flow(s) (candidate)</li>))}</ul> : null}
+        {report.advanced.authHardening ? <p className="muted small">Auth hardening:
+          {report.advanced.authHardening.cookieScope ? <> cookie scope ({report.advanced.authHardening.cookieScope.cookiesObserved} cookie(s) observed, {report.advanced.authHardening.cookieScope.findings} finding(s))</> : null}
+          {report.advanced.authHardening.logout ? <> · logout <span className="mono">{report.advanced.authHardening.logout.logoutPath}</span> → {report.advanced.authHardening.logout.verdict} (protected HTTP {report.advanced.authHardening.logout.beforeStatus} → {report.advanced.authHardening.logout.afterStatus})</> : null}
+          {report.advanced.authHardening.resetToken ? <> · reset-token sample: {report.advanced.authHardening.resetToken.verdict || report.advanced.authHardening.resetToken.error} (value never stored)</> : null}
+        </p> : null}
+        {report.advanced.apiFuzz?.length ? <ul className="small">{report.advanced.apiFuzz.map((d, i) => (
+          <li key={i}>API fuzz {d.kind} <span className="mono">{d.path}</span>{d.param ? <> ?{d.param}=</> : null}: HTTP {d.status} → <strong>{d.verdict}</strong></li>))}</ul> : null}
+        {report.advanced.blindSsrf?.length ? <ul className="small">{report.advanced.blindSsrf.map((d, i) => (
+          <li key={i}>Blind SSRF canary <span className="mono">{d.path}?{d.param}=</span>: target HTTP {d.targetStatus}, canary hit: <strong>{d.hit ? "YES" : "no"}</strong>{d.hitAt ? ` at ${d.hitAt}` : ""}</li>))}</ul> : null}
       </div>) : null}
     <div className="card"><h3>Coverage &amp; limits</h3>
       <ul>{report.coverage.map((c) => <li key={c}>{c}</li>)}</ul></div>

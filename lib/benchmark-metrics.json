@@ -1,5 +1,5 @@
 {
- "generatedAt": "2026-12-22T12:34:32.191Z",
+ "generatedAt": "2026-12-22T12:44:21.028Z",
  "generator": "scripts/run-benchmark.mjs",
  "fixture": {
   "kind": "expanded-fixture",
@@ -19,9 +19,9 @@
    },
    {
     "class": "xss-stored",
-    "checkId": "tier2.xss.reflected",
-    "match": "/bench/comment?",
-    "note": "stored shape: probe response does not reflect; engine has no stored-XSS re-fetch (Phase 3B) — expected FN, published"
+    "checkId": "tier2.xss.stored",
+    "match": "/bench/comments",
+    "note": "Phase 3B: canary submitted via GET form, listing re-fetched; confirmed only if persisted unescaped"
    },
    {
     "class": "sqli",
@@ -96,8 +96,8 @@
     "note": "no 429 in 20 requests"
    }
   ],
-  "labelledInstances": 46,
-  "pairs": 23,
+  "labelledInstances": 48,
+  "pairs": 24,
   "tier2": {
    "byClass": {
     "xss-reflected": {
@@ -109,12 +109,12 @@
      "recall": 1
     },
     "xss-stored": {
-     "tp": 0,
-     "fn": 1,
+     "tp": 1,
+     "fn": 0,
      "fp": 0,
      "tn": 1,
-     "precision": null,
-     "recall": 0
+     "precision": 1,
+     "recall": 1
     },
     "sqli": {
      "tp": 2,
@@ -190,15 +190,15 @@
     }
    },
    "totals": {
-    "tp": 14,
-    "fn": 1,
+    "tp": 15,
+    "fn": 0,
     "fp": 0,
     "tn": 15,
     "precision": 1,
-    "recall": 0.933
+    "recall": 1
    },
-   "requestsVuln": 77,
-   "requestsFixed": 61
+   "requestsVuln": 79,
+   "requestsFixed": 63
   },
   "tier1": {
    "byClass": {
@@ -249,24 +249,32 @@
      "tn": 1,
      "precision": 1,
      "recall": 1
+    },
+    "dom-xss": {
+     "tp": 1,
+     "fn": 0,
+     "fp": 0,
+     "tn": 1,
+     "precision": 1,
+     "recall": 1
     }
    },
    "totals": {
-    "tp": 8,
+    "tp": 9,
     "fn": 0,
     "fp": 0,
-    "tn": 8,
+    "tn": 9,
     "precision": 1,
     "recall": 1
    }
   },
   "totals": {
-   "tp": 22,
-   "fn": 1,
+   "tp": 24,
+   "fn": 0,
    "fp": 0,
-   "tn": 23,
+   "tn": 24,
    "precision": 1,
-   "recall": 0.957
+   "recall": 1
   },
   "byClass": {
    "xss-reflected": {
@@ -278,12 +286,12 @@
     "recall": 1
    },
    "xss-stored": {
-    "tp": 0,
-    "fn": 1,
+    "tp": 1,
+    "fn": 0,
     "fp": 0,
     "tn": 1,
-    "precision": null,
-    "recall": 0
+    "precision": 1,
+    "recall": 1
    },
    "sqli": {
     "tp": 2,
@@ -404,17 +412,17 @@
     "tn": 1,
     "precision": 1,
     "recall": 1
+   },
+   "dom-xss": {
+    "tp": 1,
+    "fn": 0,
+    "fp": 0,
+    "tn": 1,
+    "precision": 1,
+    "recall": 1
    }
   },
-  "failures": [
-   {
-    "kind": "FN",
-    "class": "xss-stored",
-    "checkId": "tier2.xss.reflected",
-    "match": "/bench/comment?",
-    "note": "stored shape: probe response does not reflect; engine has no stored-XSS re-fetch (Phase 3B) — expected FN, published"
-   }
-  ],
+  "failures": [],
   "unmatchedFindings": {
    "vulnerableApp": [],
    "fixedApp": []
@@ -477,6 +485,14 @@
     "source": "fixture-vuln"
    },
    {
+    "checkId": "tier2.xss.stored",
+    "severity": "high",
+    "confidence": "confirmed",
+    "probability": 0.037,
+    "label": 1,
+    "source": "fixture-vuln"
+   },
+   {
     "checkId": "tier2.sqli.differential",
     "severity": "high",
     "confidence": "probable",
@@ -533,7 +549,7 @@
     "source": "fixture-vuln"
    }
   ],
-  "limits": "Fixture twins are labelled by construction and share route shapes with the checks; this measures detection behaviour per class, not field precision. Stored-XSS is an expected FN (no re-fetch in engine yet)."
+  "limits": "Fixture twins are labelled by construction and share route shapes with the checks; this measures detection behaviour per class, not field precision. Stored XSS (Phase 3B) is now a true positive via canary submit + listing re-fetch; DOM XSS is a Tier 1 static-analysis candidate pair."
  },
  "juice": {
   "kind": "juice-shop-local",
@@ -630,7 +646,8 @@
    "ML triage (triage-lr-0.1.0, active): findings carry a true-positive probability and are reordered within each confidence class only. The model never creates, deletes or severity-changes findings. Metrics and dataset limits: /models."
   ],
   "limits": "Single local instance, GET-only safe probes, SPA crawl limits discovery; authenticated/POST challenges not tested. n is tiny — behaviour evidence, not field precision.",
-  "version": "OWASP Juice Shop v20.5.0 (official GitHub release, node24 linux x64, operator-started locally)"
+  "version": "OWASP Juice Shop v20.5.0 (official GitHub release, node24 linux x64, operator-started locally)",
+  "preservedNote": "Juice Shop not reachable at http://127.0.0.1:3001 during this regeneration (fetch failed); previous local run preserved verbatim. Re-run with Juice Shop up to refresh."
  },
  "fpHunt": {
   "generatedAt": "2026-12-22T12:34:10.241264+00:00",
@@ -1174,6 +1191,7 @@
    "decision": "Recalibration does NOT ship (identity kept): only 34 positives / 4 negatives labelled (need >=20 each); Platt fit (a=0.0536, b=1.6185) would compress probabilities toward the base rate on too few negatives, held-out Brier 0.0871 -> 0.0798 notwithstanding. Raw probabilities remain as-is; bins above are the honest calibration picture at this n.",
    "limits": "Labelled findings come from the fixture benchmark + FP-hunt adjudication, not a field sample of scanner output; bins with small n are noisy and shown with counts."
   },
-  "note": "All-findings set is dominated by informational hygiene TPs (high base rate); the probable+confirmed subset is the actionable calibration picture. Neither ships a recalibration layer at current negative counts — see decision fields."
+  "note": "All-findings set is dominated by informational hygiene TPs (high base rate); the probable+confirmed subset is the actionable calibration picture. Neither ships a recalibration layer at current negative counts — see decision fields.",
+  "preservedNote": "fp-hunt labelledFindings trimmed from lib/fp-hunt.json after push; calibration preserved verbatim from the Phase 3A run (fixture/juice sections above are freshly regenerated)."
  }
 }
